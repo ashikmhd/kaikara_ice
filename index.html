@@ -6,11 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Invoices">
+<meta name="apple-mobile-web-app-title" content="Kaikara Ice Plant">
 <meta name="theme-color" content="#0f766e">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<title>Invoices</title>
+<title>Kaikara Ice Plant</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
@@ -138,6 +138,16 @@ table.lines .n{text-align:right;white-space:nowrap}
 .spin{display:flex;justify-content:center;padding:40px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}
 .chips button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.li.gh{background:#f7f9fa;cursor:pointer}
+.li.oi{padding-left:22px}
+.li .linkish{flex:1;min-width:0;border:0;background:none;text-align:left;padding:0}
+.li input[type=checkbox]{flex:none}
+.datef{position:relative;margin-top:5px}
+.datef .dshow{display:flex;align-items:center;justify-content:space-between;padding:11px 12px;border:1px solid var(--line);
+  border-radius:10px;background:#fff;color:var(--ink);font-size:16px}
+.datef .dshow svg{width:20px;height:20px;fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.datef input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;-webkit-appearance:none}
+.datef:focus-within .dshow{outline:2px solid var(--acc);outline-offset:-1px;border-color:transparent}
 .preview{font-family:ui-monospace,Menlo,monospace;font-size:17px;font-weight:700;background:var(--acc-soft);color:var(--acc-dark);
   padding:10px 12px;border-radius:10px;margin-bottom:12px}
 </style>
@@ -168,8 +178,9 @@ try {
 const S = {
   user: null, profile: null, settings: null,
   customers: [], items: [], prices: new Map(),
-  tab: 'bill', masterTab: 'customers', priceCustomer: '',
-  bill: null, invSearch: ''
+  tab: 'new', masterTab: 'customers', priceCustomer: '',
+  bill: null, invSearch: '',
+  ordFilter: 'pending', ordSearch: '', ordSel: new Set(), pending: []
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -184,11 +195,41 @@ const pkey = (c, i) => c + '_' + i;
 const priceOf = (c, i) => S.prices.get(pkey(c, i));
 const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
 
+function dateField(id, value) {
+  return `<div class="datef"><div class="dshow"><span id="${id}Show">${esc(fmtDate(value))}</span>
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div>
+    <input type="date" id="${id}" value="${esc(value)}"></div>`;
+}
+document.addEventListener('input', e => syncDateShow(e.target));
+document.addEventListener('change', e => syncDateShow(e.target));
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.matches && t.matches('.datef input[type=date]') && t.showPicker) { try { t.showPicker(); } catch (_) {} }
+});
+function syncDateShow(t) {
+  if (!t.matches || !t.matches('.datef input[type=date]')) return;
+  const show = document.getElementById(t.id + 'Show');
+  if (show) show.textContent = t.value ? fmtDate(t.value) : 'Select date';
+}
+
 function todayStr() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
-function fmtDate(s) { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}-${m}-${y}`; }
+const DATE_FORMATS = ['DD/MM/YYYY', 'DD-MM-YYYY', 'DD.MM.YYYY', 'DD MMM YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];
+const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function fmtDate(s, fmt) {
+  if (!s) return '';
+  const [y, m, d] = String(s).slice(0, 10).split('-');
+  switch (fmt || (S.settings && S.settings.date_format) || 'DD/MM/YYYY') {
+    case 'DD-MM-YYYY': return `${d}-${m}-${y}`;
+    case 'DD.MM.YYYY': return `${d}.${m}.${y}`;
+    case 'DD MMM YYYY': return `${d} ${MON3[Number(m) - 1]} ${y}`;
+    case 'MM/DD/YYYY': return `${m}/${d}/${y}`;
+    case 'YYYY-MM-DD': return `${y}-${m}-${d}`;
+    default: return `${d}/${m}/${y}`;
+  }
+}
 
 let toastTimer;
 function toast(msg, isErr) {
@@ -250,7 +291,7 @@ function showLogin(message) {
   $('#root').innerHTML = `
   <div class="login"><form class="card" id="loginForm" autocomplete="on">
     <img class="logo" src="icon.png" alt="" onerror="this.style.display='none'">
-    <h1>Invoices</h1>
+    <h1>Kaikara Ice Plant</h1>
     <p class="muted small" style="text-align:center;margin:0 0 18px">Log in to continue</p>
     ${message ? `<div class="banner err">${esc(message)}</div>` : ''}
     <label class="f">Username<input id="lu" name="username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" required></label>
@@ -284,9 +325,9 @@ async function startApp(user) {
   }
   S.profile = prof;
   try { await loadAll(); } catch (e) { return showLogin(errText(e)); }
-  newBill();
+  newBill('order');
   renderShell();
-  go('bill');
+  go('new');
 }
 
 async function logout() {
@@ -300,14 +341,15 @@ async function logout() {
    SHELL + NAVIGATION
    ===================================================================== */
 const ICONS = {
-  bill: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
+  new: '<svg viewBox="0 0 24 24"><path d="M12 8v8M8 12h8"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
+  orders: '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10l1.5 1.5L14 8M9 16h6"/></svg>',
   invoices: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
   masters: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
 };
 
 function renderShell() {
-  const tabs = [['bill', 'New Bill'], ['invoices', 'Invoices']];
+  const tabs = [['new', 'New'], ['orders', 'Orders'], ['invoices', 'Invoices']];
   if (isAdmin()) tabs.push(['masters', 'Masters']);
   tabs.push(['settings', 'Settings']);
   $('#root').innerHTML = `
@@ -318,7 +360,7 @@ function renderShell() {
     <nav class="tabs">${tabs.map(([k, l]) =>
       `<button data-tab="${k}">${ICONS[k]}<span>${l}</span></button>`).join('')}</nav>`;
   $$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
-  $('#hdTitle').textContent = S.settings.business_name || 'Invoices';
+  $('#hdTitle').textContent = S.settings.business_name || 'Kaikara Ice Plant';
 }
 
 function go(tab) {
@@ -327,13 +369,13 @@ function go(tab) {
   $('#savebarSlot').innerHTML = '';
   $('#view').className = '';
   window.scrollTo(0, 0);
-  ({ bill: renderBill, invoices: renderInvoices, masters: renderMasters, settings: renderSettings }[tab])();
+  ({ new: renderBill, orders: renderOrders, invoices: renderInvoices, masters: renderMasters, settings: renderSettings }[tab])();
 }
 
 /* =====================================================================
    NEW BILL
    ===================================================================== */
-function newBill() { S.bill = { customer_id: '', date: todayStr(), lines: [], notes: '' }; }
+function newBill(mode) { S.bill = { mode: mode || 'order', editOrderId: null, editOrderNo: '', customer_id: '', date: todayStr(), lines: [], notes: '' }; }
 
 function renderBill() {
   const b = S.bill;
@@ -344,14 +386,18 @@ function renderBill() {
   const priced = cid ? activeItems.filter(i => priceOf(cid, i.id) !== undefined) : [];
   const unpriced = cid ? activeItems.filter(i => priceOf(cid, i.id) === undefined) : [];
 
+  const isOrder = b.mode === 'order', editing = !!b.editOrderId;
   $('#view').className = 'has-savebar';
   $('#view').innerHTML = `
+    ${editing
+      ? `<div class="banner warn" style="display:flex;align-items:center;gap:10px"><span style="flex:1">Editing order ${esc(b.editOrderNo)}</span><button class="btn sm" id="bCancelEdit">Cancel edit</button></div>`
+      : `<div class="seg"><button data-mode="order" class="${isOrder ? 'on' : ''}">New order</button><button data-mode="invoice" class="${isOrder ? '' : 'on'}">Direct invoice</button></div>`}
     <div class="card">
       <label class="f">Customer
         <select id="bCust"><option value="">Select customer…</option>
           ${custs.map(c => `<option value="${c.id}" ${String(c.id) === String(b.customer_id) ? 'selected' : ''}>${esc(c.name)}${c.city ? ' — ' + esc(c.city) : ''}</option>`).join('')}
         </select></label>
-      <label class="f" style="margin-bottom:0">Invoice date<input type="date" id="bDate" value="${esc(b.date)}"></label>
+      <label class="f" style="margin-bottom:0">${isOrder ? 'Order' : 'Invoice'} date${dateField('bDate', b.date)}</label>
     </div>
     <div class="card">
       <h3>Items</h3>
@@ -372,7 +418,9 @@ function renderBill() {
 
   $('#savebarSlot').innerHTML = `
     <div class="savebar"><div class="tot"><span class="muted small">Total</span><b id="bTotal">${money(billTotal())}</b></div>
-      <button class="btn primary" id="bSave">Save invoice</button></div>`;
+      <button class="btn primary" id="bSave">${editing ? 'Save changes' : isOrder ? 'Save order' : 'Save invoice'}</button></div>`;
+  $$('.seg button[data-mode]').forEach(x => x.onclick = () => { b.mode = x.dataset.mode; renderBill(); });
+  if ($('#bCancelEdit')) $('#bCancelEdit').onclick = () => { const id = b.editOrderId; newBill('order'); openOrderFromTab(id); };
 
   $('#bCust').onchange = e => { b.customer_id = e.target.value; renderBill(); };
   $('#bDate').onchange = e => { b.date = e.target.value; };
@@ -380,7 +428,7 @@ function renderBill() {
   if ($('#bAdd')) $('#bAdd').onchange = e => {
     const id = Number(e.target.value); if (!id) return;
     let idx = b.lines.findIndex(l => l.item_id === id);
-    if (idx < 0) { b.lines.push({ item_id: id, qty: '' }); idx = b.lines.length - 1; }
+    if (idx < 0) { b.lines.push({ item_id: id, qty: '1' }); idx = b.lines.length - 1; }
     renderBill();
     const q = $(`#bLines input[data-idx="${idx}"]`); if (q) { q.focus(); q.select(); }
   };
@@ -434,7 +482,27 @@ async function saveBill() {
     }
   }
   if (!b.date) return toast('Select the invoice date', true);
-  const btn = $('#bSave'); btn.disabled = true; btn.textContent = 'Saving…';
+  const btn = $('#bSave'); const btnText = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
+  if (b.mode === 'order') {
+    try {
+      const args = { p_customer_id: cid, p_order_date: b.date,
+        p_lines: b.lines.map(l => ({ item_id: l.item_id, qty: Number(l.qty) })), p_notes: b.notes || null };
+      const { data, error } = b.editOrderId
+        ? await sb.rpc('update_order', { p_order_id: b.editOrderId, ...args })
+        : await sb.rpc('create_order', args);
+      if (error) throw error;
+      const wasEdit = !!b.editOrderId, keepDate = b.date;
+      newBill('order');
+      if (wasEdit) { toast('Order updated'); return openOrderFromTab(data.id); }
+      S.bill.date = keepDate;
+      renderBill(); window.scrollTo(0, 0);
+      toast(`Order ${data.order_no} saved · ${money(data.total)}`);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = btnText; fail(e);
+      if (/No price set/i.test(e.message || '')) { await loadPrices(); renderBill(); }
+    }
+    return;
+  }
   try {
     const { data, error } = await sb.rpc('create_invoice', {
       p_customer_id: cid, p_invoice_date: b.date,
@@ -442,7 +510,7 @@ async function saveBill() {
       p_notes: b.notes || null
     });
     if (error) throw error;
-    newBill();
+    newBill('invoice');
     S.tab = 'invoices';
     $$('nav.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === 'invoices'));
     $('#savebarSlot').innerHTML = '';
@@ -500,6 +568,13 @@ async function openInvoice(id, justCreated) {
   $('#view').innerHTML = '<div class="spin">Loading invoice…</div>';
   let inv;
   try { inv = await fetchInvoice(id); } catch (e) { fail(e); return renderInvoices(); }
+  inv.orders = [];
+  try {
+    const { data } = await sb.from('orders').select('id,order_no,order_date').eq('invoice_id', id).order('order_date').order('id');
+    if (data) inv.orders = data;
+  } catch (_) { /* orders upgrade not installed */ }
+  const fromOrders = inv.orders.length > 0;
+  const autoNote = fromOrders && /^Orders: /.test(inv.notes || '');
   const cancelled = inv.status === 'cancelled';
   const addr = [inv.customer_address, [inv.customer_city, inv.customer_state, inv.customer_pincode].filter(Boolean).join(', ')].filter(Boolean);
   $('#view').innerHTML = `
@@ -514,12 +589,17 @@ async function openInvoice(id, justCreated) {
     </div>
     <div class="card">
       <table class="lines"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead>
-      <tbody>${inv.invoice_lines.map(l => `<tr><td>${esc(l.item_name)}</td><td class="n">${qtyFmt(l.qty)} ${esc(l.unit || '')}</td>
+      <tbody>${inv.invoice_lines.map(l => `<tr><td>${esc(l.item_name)}${l.order_date ? `<div class="small muted">${fmtDate(l.order_date)}</div>` : ''}</td><td class="n">${qtyFmt(l.qty)} ${esc(l.unit || '')}</td>
         <td class="n">${n2(l.rate)}</td><td class="n">${n2(l.amount)}</td></tr>`).join('')}</tbody></table>
       <div class="grand"><span>Total</span><span>${money(inv.grand_total)}</span></div>
       <div class="small muted" style="margin-top:4px">${esc(amountInWords(Number(inv.grand_total)))}</div>
-      ${inv.notes ? `<div class="small" style="margin-top:10px"><span class="muted">Notes:</span> ${esc(inv.notes)}</div>` : ''}
+      ${inv.notes && !autoNote ? `<div class="small" style="margin-top:10px"><span class="muted">Notes:</span> ${esc(inv.notes)}</div>` : ''}
     </div>
+    ${fromOrders ? `<div class="small muted" style="margin:0 4px 6px">From orders</div>
+    <div class="list">${inv.orders.map(o => `<button class="li" data-ord="${o.id}"><div class="main"><div class="t">${esc(o.order_no)}</div>
+      <div class="s">Order date ${fmtDate(o.order_date)}</div></div><span class="muted">›</span></button>`).join('')}</div>
+    <label class="card" style="display:flex;align-items:center;padding:12px 14px;font-weight:600">
+      <input type="checkbox" id="iOrdDates">${inv.invoice_lines.some(l => l.order_date) ? 'Show order date column on PDF' : 'Show order dates on PDF'}</label>` : ''}
     <div class="btns" style="margin-bottom:10px">
       <button class="btn primary" id="iShare">Share PDF</button>
       <button class="btn" id="iDown">Download PDF</button>
@@ -527,11 +607,13 @@ async function openInvoice(id, justCreated) {
     ${justCreated ? '<button class="btn block" id="iNew" style="margin-bottom:10px">+ New bill</button>' : ''}
     ${isAdmin() && !cancelled ? '<button class="btn danger block" id="iCancel">Cancel invoice</button>' : ''}`;
   $('#iBack').onclick = () => renderInvoices();
-  $('#iShare').onclick = () => sharePdf(inv);
-  $('#iDown').onclick = () => { try { buildPdf(inv).save(pdfName(inv)); } catch (e) { fail(e); } };
-  if ($('#iNew')) $('#iNew').onclick = () => go('bill');
+  const pdfOpts = () => ({ orderDates: !!($('#iOrdDates') && $('#iOrdDates').checked) });
+  $('#iShare').onclick = () => sharePdf(inv, pdfOpts());
+  $('#iDown').onclick = () => { try { buildPdf(inv, pdfOpts()).save(pdfName(inv)); } catch (e) { fail(e); } };
+  $$('[data-ord]').forEach(x => x.onclick = () => openOrderFromTab(Number(x.dataset.ord)));
+  if ($('#iNew')) $('#iNew').onclick = () => { newBill('invoice'); go('new'); };
   if ($('#iCancel')) $('#iCancel').onclick = async () => {
-    const reason = prompt(`Cancel ${inv.invoice_no}?\nThe number will not be reused.\n\nReason for cancelling:`);
+    const reason = prompt(`Cancel ${inv.invoice_no}?\nThe number will not be reused. Orders billed in it go back to Pending.\n\nReason for cancelling:`);
     if (reason === null) return;
     if (!reason.trim()) return toast('A reason is required', true);
     try {
@@ -548,8 +630,16 @@ async function openInvoice(id, justCreated) {
    ===================================================================== */
 function pdfName(inv) { return inv.invoice_no.replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf'; }
 
-function buildPdf(inv) {
+function buildPdf(inv, opts) {
+  opts = opts || {};
   const s = S.settings;
+  let notes = inv.notes;
+  const lineDates = inv.invoice_lines.some(l => l.order_date);
+  const showDateCol = !!opts.orderDates && lineDates;
+  if (inv.orders && inv.orders.length && /^Orders: /.test(notes || '')) {
+    const datesInNote = !!opts.orderDates && !lineDates;
+    notes = 'Orders: ' + inv.orders.map(o => datesInNote ? `${o.order_no} (${fmtDate(o.order_date)})` : o.order_no).join(', ');
+  }
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = 210, M = 14, R = W - M;
@@ -588,12 +678,13 @@ function buildPdf(inv) {
 
   // Lines table
   const hasHsn = inv.invoice_lines.some(l => l.hsn_code);
-  const head = ['#', 'Item', ...(hasHsn ? ['HSN'] : []), 'Qty', 'Rate (Rs.)', 'Amount (Rs.)'];
-  const body = inv.invoice_lines.map(l => [l.line_no, l.item_name, ...(hasHsn ? [l.hsn_code || ''] : []),
-    qtyFmt(l.qty) + (l.unit ? ' ' + l.unit : ''), n2(l.rate), n2(l.amount)]);
-  const numCols = {}; const base = hasHsn ? 3 : 2;
+  const head = ['#', ...(showDateCol ? ['Order Date'] : []), 'Item', ...(hasHsn ? ['HSN'] : []), 'Qty', 'Rate (Rs.)', 'Amount (Rs.)'];
+  const body = inv.invoice_lines.map(l => [l.line_no, ...(showDateCol ? [fmtDate(l.order_date)] : []), l.item_name,
+    ...(hasHsn ? [l.hsn_code || ''] : []), qtyFmt(l.qty) + (l.unit ? ' ' + l.unit : ''), n2(l.rate), n2(l.amount)]);
+  const numCols = {}; const base = head.length - 3;
   [base, base + 1, base + 2].forEach(c => numCols[c] = { halign: 'right' });
   numCols[0] = { halign: 'center', cellWidth: 9 };
+  if (showDateCol) numCols[1] = { cellWidth: 26 };
   doc.autoTable({
     startY: y, head: [head], body, theme: 'grid', margin: { left: M, right: M },
     styles: { fontSize: 9.5, cellPadding: 2.2, textColor: [20, 30, 40], lineColor: [220, 226, 232] },
@@ -611,8 +702,8 @@ function buildPdf(inv) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
   for (const ln of doc.splitTextToSize(amountInWords(Number(inv.grand_total)), R - M)) { doc.text(ln, M, y); y += 4.4; }
   y += 3;
-  if (inv.notes) { doc.setFont('helvetica', 'bold'); doc.text('Notes:', M, y); doc.setFont('helvetica', 'normal');
-    for (const ln of doc.splitTextToSize(inv.notes, R - M - 14)) { doc.text(ln, M + 14, y); y += 4.4; } y += 2; }
+  if (notes) { doc.setFont('helvetica', 'bold'); doc.text('Notes:', M, y); doc.setFont('helvetica', 'normal');
+    for (const ln of doc.splitTextToSize(notes, R - M - 14)) { doc.text(ln, M + 14, y); y += 4.4; } y += 2; }
   if (s.bank_details) { doc.setFont('helvetica', 'bold'); doc.text('Bank details', M, y); y += 4.6; doc.setFont('helvetica', 'normal');
     for (const ln of doc.splitTextToSize(s.bank_details, 110)) { doc.text(ln, M, y); y += 4.4; } }
 
@@ -638,10 +729,10 @@ function buildPdf(inv) {
   return doc;
 }
 
-async function sharePdf(inv) {
+async function sharePdf(inv, opts) {
   let file, doc;
   try {
-    doc = buildPdf(inv);
+    doc = buildPdf(inv, opts);
     file = new File([doc.output('blob')], pdfName(inv), { type: 'application/pdf' });
   } catch (e) { return fail(e); }
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -676,10 +767,229 @@ function amountInWords(n) {
 }
 
 /* =====================================================================
+   ORDERS
+   ===================================================================== */
+const canEditOrder = o => isAdmin() || o.created_by === S.profile.id;
+
+function renderOrders() {
+  const f = S.ordFilter;
+  $('#view').innerHTML = `
+    <div class="seg"><button data-f="pending" class="${f === 'pending' ? 'on' : ''}">Pending</button>
+      <button data-f="all" class="${f === 'all' ? 'on' : ''}">All orders</button></div>
+    ${f === 'all' ? `<div class="toolbar"><input type="search" id="oSearch" placeholder="Search order no. or customer" value="${esc(S.ordSearch)}"></div>` : ''}
+    <div id="oList"><div class="spin">Loading…</div></div>`;
+  $$('.seg button[data-f]').forEach(x => x.onclick = () => { S.ordFilter = x.dataset.f; renderOrders(); });
+  $('#savebarSlot').innerHTML = '';
+  $('#view').className = '';
+  if (f === 'all') {
+    let t;
+    $('#oSearch').oninput = e => { S.ordSearch = e.target.value; clearTimeout(t); t = setTimeout(loadAllOrders, 350); };
+    loadAllOrders();
+  } else loadPending();
+}
+
+async function loadPending() {
+  const box = $('#oList'); if (!box) return;
+  try {
+    const { data, error } = await sb.from('orders')
+      .select('id,order_no,order_date,customer_id,customer_name,total,created_by')
+      .eq('status', 'pending').order('customer_name').order('order_date').order('id').range(0, 999);
+    if (error) throw error;
+    if (S.tab !== 'orders' || S.ordFilter !== 'pending' || !$('#oList')) return;
+    S.pending = data;
+    const ids = new Set(data.map(o => o.id));
+    S.ordSel = new Set([...S.ordSel].filter(id => ids.has(id)));
+    drawPending();
+  } catch (e) { box.innerHTML = `<div class="banner err">${esc(errText(e))}</div>`; }
+}
+
+function pendingGroups(list) {
+  const g = new Map();
+  for (const o of list) {
+    if (!g.has(o.customer_id)) g.set(o.customer_id, { id: o.customer_id, name: o.customer_name, orders: [] });
+    g.get(o.customer_id).orders.push(o);
+  }
+  return Array.from(g.values());
+}
+
+function drawPending() {
+  const box = $('#oList');
+  if (!S.pending.length) {
+    box.innerHTML = '<div class="list"><div class="empty">No pending orders.</div></div>';
+    $('#savebarSlot').innerHTML = ''; $('#view').className = ''; return;
+  }
+  const groups = pendingGroups(S.pending);
+  box.innerHTML = `
+    <div class="btns" style="margin-bottom:12px"><button class="btn sm" id="oAll">Select all</button><button class="btn sm" id="oNone">Clear</button></div>
+    ${groups.map(g => `<div class="list">
+      <label class="li gh"><input type="checkbox" data-cust="${g.id}">
+        <div class="main"><div class="t">${esc(g.name)}</div><div class="s">${g.orders.length} order${g.orders.length === 1 ? '' : 's'}</div></div>
+        <div class="amt">${money(g.orders.reduce((a, o) => a + Number(o.total), 0))}</div></label>
+      ${g.orders.map(o => `<div class="li oi"><input type="checkbox" data-ord="${o.id}" data-c="${g.id}">
+        <button class="linkish" data-open="${o.id}"><div class="t" style="font-weight:600">${esc(o.order_no)}</div><div class="s">${fmtDate(o.order_date)}</div></button>
+        <div class="amt">${money(o.total)}</div></div>`).join('')}
+    </div>`).join('')}`;
+  $('#view').className = 'has-savebar';
+  $('#savebarSlot').innerHTML = `<div class="savebar"><div class="tot"><span class="muted small" id="oSelInfo"></span><b id="oSelTot"></b></div>
+    <button class="btn primary" id="oConvert">Convert to invoice</button></div>`;
+  $$('#oList input[data-ord]').forEach(cb => cb.onchange = () => {
+    const id = Number(cb.dataset.ord); cb.checked ? S.ordSel.add(id) : S.ordSel.delete(id); syncSel();
+  });
+  $$('#oList input[data-cust]').forEach(cb => cb.onchange = () => {
+    S.pending.filter(o => o.customer_id === Number(cb.dataset.cust)).forEach(o => cb.checked ? S.ordSel.add(o.id) : S.ordSel.delete(o.id));
+    syncSel();
+  });
+  $$('#oList [data-open]').forEach(x => x.onclick = () => openOrder(Number(x.dataset.open)));
+  $('#oAll').onclick = () => { S.pending.forEach(o => S.ordSel.add(o.id)); syncSel(); };
+  $('#oNone').onclick = () => { S.ordSel.clear(); syncSel(); };
+  $('#oConvert').onclick = () => openConvert(S.pending.filter(o => S.ordSel.has(o.id)));
+  syncSel();
+}
+
+function syncSel() {
+  $$('#oList input[data-ord]').forEach(cb => cb.checked = S.ordSel.has(Number(cb.dataset.ord)));
+  $$('#oList input[data-cust]').forEach(cb => {
+    const os = S.pending.filter(o => o.customer_id === Number(cb.dataset.cust));
+    const n = os.filter(o => S.ordSel.has(o.id)).length;
+    cb.checked = n > 0 && n === os.length; cb.indeterminate = n > 0 && n < os.length;
+  });
+  const sel = S.pending.filter(o => S.ordSel.has(o.id));
+  const nc = new Set(sel.map(o => o.customer_id)).size;
+  $('#oSelInfo').textContent = sel.length ? `${sel.length} order${sel.length === 1 ? '' : 's'} · ${nc} customer${nc === 1 ? '' : 's'}` : 'Select orders to convert';
+  $('#oSelTot').textContent = money(sel.reduce((a, o) => a + Number(o.total), 0));
+  $('#oConvert').disabled = !sel.length;
+  $('#oConvert').textContent = nc > 1 ? `Create ${nc} invoices` : 'Convert to invoice';
+}
+
+function openConvert(orders) {
+  if (!orders.length) return;
+  const groups = pendingGroups(orders);
+  openModal('Convert to invoice', `
+    <div class="card">
+      <label class="f">Invoice date${dateField('cvDate', todayStr())}</label>
+      <p class="small muted" style="margin:0">One invoice per customer. Each order's items stay as separate lines with their order date.
+        Rates are taken from the current price list.</p>
+    </div>
+    <div class="list">${groups.map(g => `<div class="li"><div class="main"><div class="t">${esc(g.name)}</div>
+      <div class="s" style="white-space:normal">${g.orders.map(o => esc(o.order_no)).join(', ')}</div></div>
+      <div class="amt">${money(g.orders.reduce((a, o) => a + Number(o.total), 0))}</div></div>`).join('')}</div>
+    <button class="btn primary block" id="cvGo">Create ${groups.length} invoice${groups.length === 1 ? '' : 's'}</button>`, m => {
+    $('#cvGo', m).onclick = async () => {
+      const date = $('#cvDate', m).value;
+      if (!date) return toast('Select the invoice date', true);
+      const btn = $('#cvGo', m); btn.disabled = true;
+      const done = [], failed = [];
+      for (const [i, g] of groups.entries()) {
+        btn.textContent = `Creating ${i + 1} of ${groups.length}…`;
+        const { data, error } = await sb.rpc('convert_orders_to_invoice', { p_order_ids: g.orders.map(o => o.id), p_invoice_date: date });
+        if (error) failed.push({ name: g.name, msg: errText(error) });
+        else { done.push({ name: g.name, ...data }); g.orders.forEach(o => S.ordSel.delete(o.id)); }
+      }
+      showConvertResult(done, failed);
+    };
+  });
+}
+
+function showConvertResult(done, failed) {
+  openModal(done.length ? 'Invoices created' : 'Could not convert', `
+    ${done.length ? `<div class="list">${done.map(d => `<button class="li" data-inv="${d.id}"><div class="main"><div class="t">${esc(d.invoice_no)}</div>
+      <div class="s">${esc(d.name)}</div></div><div class="amt">${money(d.grand_total)}</div><span class="muted">›</span></button>`).join('')}</div>` : ''}
+    ${failed.map(f => `<div class="banner err">${esc(f.name)}: ${esc(f.msg)}</div>`).join('')}
+    <button class="btn block" id="cvClose">Done</button>`, m => {
+    $$('[data-inv]', m).forEach(x => x.onclick = () => {
+      closeModal(); S.tab = 'invoices';
+      $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'invoices'));
+      $('#savebarSlot').innerHTML = ''; $('#view').className = '';
+      openInvoice(Number(x.dataset.inv));
+    });
+    $('#cvClose', m).onclick = () => { closeModal(); if (S.tab === 'orders') renderOrders(); };
+  });
+  if (S.tab === 'orders' && S.ordFilter === 'pending' && $('#oList')) loadPending();
+}
+
+async function loadAllOrders() {
+  const box = $('#oList'); if (!box) return;
+  try {
+    let q = sb.from('orders').select('id,order_no,order_date,customer_name,total,status,invoice_no')
+      .order('id', { ascending: false }).limit(100);
+    const term = S.ordSearch.trim().replace(/[,()*%\\"]/g, ' ').trim();
+    if (term) q = q.or(`order_no.ilike.*${term}*,customer_name.ilike.*${term}*,invoice_no.ilike.*${term}*`);
+    const { data, error } = await q;
+    if (error) throw error;
+    if (!$('#oList') || S.ordFilter !== 'all') return;
+    const tag = o => o.status === 'pending' ? '<span class="tag">Pending</span>'
+      : o.status === 'invoiced' ? `<span class="tag grey">${esc(o.invoice_no || 'Invoiced')}</span>` : '<span class="tag red">Cancelled</span>';
+    box.innerHTML = `<div class="list">${data.length ? data.map(o => `<button class="li" data-id="${o.id}"><div class="main">
+      <div class="t" style="white-space:normal">${esc(o.order_no)} ${tag(o)}</div><div class="s">${esc(o.customer_name)} · ${fmtDate(o.order_date)}</div></div>
+      <div class="amt">${money(o.total)}</div></button>`).join('') : `<div class="empty">${term ? 'No matching orders.' : 'No orders yet.'}</div>`}</div>`;
+    $$('#oList .li').forEach(li => li.onclick = () => openOrder(Number(li.dataset.id)));
+  } catch (e) { box.innerHTML = `<div class="banner err">${esc(errText(e))}</div>`; }
+}
+
+function openOrderFromTab(id) {
+  S.tab = 'orders';
+  $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'orders'));
+  $('#savebarSlot').innerHTML = ''; $('#view').className = '';
+  openOrder(id);
+}
+
+async function openOrder(id) {
+  $('#savebarSlot').innerHTML = ''; $('#view').className = '';
+  $('#view').innerHTML = '<div class="spin">Loading order…</div>';
+  window.scrollTo(0, 0);
+  let o;
+  try {
+    const { data, error } = await sb.from('orders').select('*, order_lines(*)').eq('id', id).single();
+    if (error) throw error;
+    o = data; o.order_lines.sort((a, b) => a.line_no - b.line_no);
+  } catch (e) { fail(e); return renderOrders(); }
+  const pending = o.status === 'pending', mine = canEditOrder(o);
+  $('#view').innerHTML = `
+    <button class="btn sm" id="oBack" style="margin-bottom:12px">‹ Orders</button>
+    ${o.status === 'cancelled' ? `<div class="banner err">Cancelled${o.cancel_reason ? ': ' + esc(o.cancel_reason) : ''}</div>` : ''}
+    ${o.status === 'invoiced' ? `<div class="banner ok">Invoiced in ${esc(o.invoice_no)}</div>` : ''}
+    <div class="card">
+      <h2 style="margin-top:0">${esc(o.order_no)} ${pending ? '<span class="tag">Pending</span>' : ''}</h2>
+      <div class="kv"><span>Date</span><span>${fmtDate(o.order_date)}</span></div>
+      <div class="kv"><span>Customer</span><span><b>${esc(o.customer_name)}</b></span></div>
+    </div>
+    <div class="card">
+      <table class="lines"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead>
+      <tbody>${o.order_lines.map(l => `<tr><td>${esc(l.item_name)}</td><td class="n">${qtyFmt(l.qty)} ${esc(l.unit || '')}</td>
+        <td class="n">${n2(l.rate)}</td><td class="n">${n2(l.amount)}</td></tr>`).join('')}</tbody></table>
+      <div class="grand"><span>Total</span><span>${money(o.total)}</span></div>
+      ${pending ? '<div class="small muted" style="margin-top:4px">Rates as on order date. The invoice uses the current price list.</div>' : ''}
+      ${o.notes ? `<div class="small" style="margin-top:10px"><span class="muted">Notes:</span> ${esc(o.notes)}</div>` : ''}
+    </div>
+    ${pending ? `<button class="btn primary block" id="oConv" style="margin-bottom:10px">Convert to invoice</button>
+      ${mine ? `<div class="btns" style="margin-bottom:10px"><button class="btn" id="oEdit">Edit order</button>
+        <button class="btn danger" id="oCancel">Cancel order</button></div>` : ''}` : ''}
+    ${o.status === 'invoiced' && o.invoice_id ? `<button class="btn block" id="oInv">Open invoice ${esc(o.invoice_no)}</button>` : ''}`;
+  $('#oBack').onclick = () => renderOrders();
+  if ($('#oConv')) $('#oConv').onclick = () => openConvert([o]);
+  if ($('#oEdit')) $('#oEdit').onclick = () => {
+    S.bill = { mode: 'order', editOrderId: o.id, editOrderNo: o.order_no, customer_id: String(o.customer_id), date: o.order_date,
+      lines: o.order_lines.map(l => ({ item_id: l.item_id, qty: qtyFmt(l.qty) })), notes: o.notes || '' };
+    go('new');
+  };
+  if ($('#oCancel')) $('#oCancel').onclick = async () => {
+    const reason = prompt(`Cancel order ${o.order_no}?\n\nReason (optional):`);
+    if (reason === null) return;
+    const { error } = await sb.rpc('cancel_order', { p_order_id: o.id, p_reason: reason });
+    if (error) return fail(error);
+    toast('Order cancelled'); openOrder(o.id);
+  };
+  if ($('#oInv')) $('#oInv').onclick = () => {
+    S.tab = 'invoices'; $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'invoices'));
+    openInvoice(o.invoice_id);
+  };
+}
+
+/* =====================================================================
    MASTERS (admin)
    ===================================================================== */
 function renderMasters() {
-  if (!isAdmin()) return go('bill');
+  if (!isAdmin()) return go('new');
   const t = S.masterTab;
   $('#view').innerHTML = `
     <div class="seg">${[['customers', 'Customers'], ['items', 'Items'], ['prices', 'Prices']].map(([k, l]) =>
@@ -947,7 +1257,7 @@ function renderSettings() {
     <div class="card" id="numCard">
       <div class="small muted" style="margin-bottom:6px">Next invoice number</div>
       <div class="preview" id="nPreview">…</div>
-      <label class="f">Prefix<input id="nPrefix" value="${esc(s.invoice_prefix)}" autocapitalize="characters"></label>
+      <label class="f">Invoice prefix<input id="nPrefix" value="${esc(s.invoice_prefix)}" autocapitalize="characters"></label>
       <label class="f" style="margin-bottom:6px">Format<input id="nFormat" value="${esc(s.invoice_format)}" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
       <div class="chips">${['{PREFIX}', '{FY}', '{YYYY}', '{YY}', '{MM}', '{SEQ}', '/', '-'].map(t => `<button data-tok="${t}">${t}</button>`).join('')}</div>
       <div>
@@ -959,7 +1269,18 @@ function renderSettings() {
       <div class="small muted" style="margin-bottom:12px">{PREFIX} prefix · {FY} 2026-27 · {YYYY} 2026 · {YY} 26 · {MM} 12 · {SEQ} running number (required).
         Changing the format affects new invoices only; saved invoice numbers never change.</div>
       <div class="small muted" style="margin-bottom:12px">Example with these settings: <b id="nExample"></b></div>
+      <label class="f">Order number prefix<input id="nOrdPrefix" value="${esc(s.order_prefix || 'ORD')}" autocapitalize="characters"></label>
+      <div class="small muted" style="margin:-6px 0 12px">Orders are numbered like <b>${esc(s.order_prefix || 'ORD')}/2026-27/0001</b> and restart every financial year.</div>
       <button class="btn primary block" id="nSave">Save numbering</button>
+    </div>
+
+    <h2>Date format</h2>
+    <div class="card">
+      <label class="f">Show dates as<select id="dFmt">${DATE_FORMATS.map(f =>
+        `<option value="${f}" ${(s.date_format || 'DD/MM/YYYY') === f ? 'selected' : ''}>${f} — ${fmtDate(todayStr(), f)}</option>`).join('')}</select></label>
+      <p class="small muted" style="margin:-4px 0 12px">Used in lists, invoice screens and PDFs on all phones.
+        The date picker itself follows each iPhone's Language &amp; Region setting.</p>
+      <button class="btn primary block" id="dSave">Save date format</button>
     </div>
 
     <h2>Business details</h2>
@@ -974,7 +1295,7 @@ function renderSettings() {
     <div id="users"><div class="spin">Loading…</div></div>
     <p class="small muted">To add a user: in Supabase go to Authentication → Users → Add user, use <b>username@${esc(CONFIG.loginDomain)}</b>
       as the email, set a password and tick Auto Confirm. They appear here as Billing users.</p>` : ''}
-    <p class="small muted" style="text-align:center;margin-top:24px">Invoices app · logged in as ${esc(p.username)}</p>`;
+    <p class="small muted" style="text-align:center;margin-top:24px">Kaikara Ice Plant · logged in as ${esc(p.username)}</p>`;
 
   $('#npSave').onclick = async () => {
     const a = $('#np1').value, b = $('#np2').value;
@@ -989,7 +1310,8 @@ function renderSettings() {
 
   // numbering
   const draft = () => ({ invoice_prefix: $('#nPrefix').value.trim(), invoice_format: $('#nFormat').value.trim(),
-    seq_padding: Number($('#nPad').value), reset_period: $('#nReset').value, fy_start_month: Number($('#nFy').value) });
+    seq_padding: Number($('#nPad').value), reset_period: $('#nReset').value, fy_start_month: Number($('#nFy').value),
+    order_prefix: ($('#nOrdPrefix').value.trim() || 'ORD') });
   const updEx = () => { const d = draft(); $('#nExample').textContent = d.invoice_format.includes('{SEQ}') ? exampleNumber(d, 1) : '— format must include {SEQ}'; };
   ['nPrefix', 'nFormat', 'nPad', 'nReset', 'nFy'].forEach(id => { $('#' + id).oninput = updEx; $('#' + id).onchange = updEx; });
   $$('.chips button').forEach(c => c.onclick = () => {
@@ -1008,6 +1330,16 @@ function renderSettings() {
     try {
       const { error } = await sb.from('business_settings').update(d).eq('id', 1); if (error) throw error;
       await loadSettings(); toast('Numbering saved'); loadPreview();
+    } catch (e) { fail(e); }
+  };
+
+  // date format
+  $('#dSave').onclick = async () => {
+    const v = $('#dFmt').value;
+    try {
+      const { error } = await sb.from('business_settings').update({ date_format: v }).eq('id', 1);
+      if (error) throw /date_format/.test(error.message || '') ? new Error('Run date_format_upgrade.sql in Supabase first.') : error;
+      await loadSettings(); toast('Date format saved');
     } catch (e) { fail(e); }
   };
 
