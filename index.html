@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Invoices">
+<meta name="theme-color" content="#0f766e">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>Invoices</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
+<style>
+:root{
+  --bg:#f3f5f7; --card:#fff; --ink:#15212c; --muted:#667585; --line:#e1e6eb;
+  --acc:#0f766e; --acc-dark:#0b5d57; --acc-soft:#e5f3f1;
+  --red:#c62828; --red-soft:#fdecec; --amber-soft:#fff4e0; --amber:#9a5b00;
+  --r:14px; --tabh:58px; color-scheme:light;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+h2{font-size:20px;margin:4px 0 12px}
+h3{font-size:16px;margin:0 0 10px}
+.muted{color:var(--muted)} .small{font-size:13px} .right{text-align:right}
+.hidden{display:none!important}
+
+/* header + tabs */
+header.top{position:sticky;top:0;z-index:20;background:var(--acc);color:#fff;
+  padding:calc(env(safe-area-inset-top) + 10px) 16px 12px;display:flex;align-items:center;gap:10px}
+header.top .title{flex:1;font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header.top .who{font-size:12px;background:rgba(255,255,255,.18);padding:4px 10px;border-radius:99px;white-space:nowrap}
+main{padding:14px 14px calc(var(--tabh) + 24px + env(safe-area-inset-bottom));max-width:760px;margin:0 auto}
+main.has-savebar{padding-bottom:calc(var(--tabh) + 110px + env(safe-area-inset-bottom))}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:1px solid var(--line);
+  display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs button{flex:1;border:0;background:none;height:var(--tabh);font-size:11px;color:var(--muted);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+nav.tabs button.on{color:var(--acc);font-weight:600}
+nav.tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* cards + forms */
+.card{background:var(--card);border-radius:var(--r);padding:14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+label.f{display:block;font-size:13px;color:var(--muted);margin-bottom:12px}
+label.f>input,label.f>select,label.f>textarea{margin-top:5px}
+input,select,textarea{display:block;width:100%;font:inherit;font-size:16px;color:var(--ink);background:#fff;
+  padding:11px 12px;border:1px solid var(--line);border-radius:10px;-webkit-appearance:none;appearance:none}
+select{background-image:linear-gradient(45deg,transparent 50%,#667585 50%),linear-gradient(135deg,#667585 50%,transparent 50%);
+  background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:-1px;border-color:transparent}
+input[type=checkbox]{width:22px;height:22px;display:inline-block;-webkit-appearance:checkbox;appearance:auto;vertical-align:middle;margin:0 8px 0 0}
+textarea{min-height:70px;resize:vertical}
+.row{display:flex;gap:10px} .row>*{flex:1;min-width:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:11px;
+  padding:12px 16px;font-weight:600;background:var(--acc-soft);color:var(--acc-dark)}
+.btn.primary{background:var(--acc);color:#fff}
+.btn.danger{background:var(--red-soft);color:var(--red)}
+.btn.block{width:100%}
+.btn.sm{padding:8px 12px;font-size:14px;border-radius:9px}
+.btn:disabled{opacity:.5}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+.btns .btn{flex:1}
+
+/* lists */
+.list{background:var(--card);border-radius:var(--r);overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.06);margin-bottom:12px}
+.li{display:flex;align-items:center;gap:10px;padding:13px 14px;border-bottom:1px solid var(--line);background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left}
+.li:last-child{border-bottom:0}
+.li .main{flex:1;min-width:0}
+.li .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .s{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .amt{font-weight:600;white-space:nowrap}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--acc-soft);color:var(--acc-dark);text-transform:uppercase;letter-spacing:.03em}
+.tag.red{background:var(--red-soft);color:var(--red)} .tag.grey{background:#eef1f4;color:var(--muted)}
+.empty{padding:28px 14px;text-align:center;color:var(--muted)}
+.seg{display:flex;background:#e6eaee;border-radius:11px;padding:3px;margin-bottom:12px}
+.seg button{flex:1;border:0;background:none;padding:9px 0;border-radius:9px;font-weight:600;font-size:14px;color:var(--muted)}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.toolbar{display:flex;gap:8px;margin-bottom:12px}
+.toolbar input{flex:1}
+
+/* bill lines */
+.line{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+.line.bad{border-color:var(--red);background:var(--red-soft)}
+.line .top{display:flex;align-items:flex-start;gap:8px}
+.line .name{flex:1;font-weight:600}
+.line .x{border:0;background:none;color:var(--muted);font-size:22px;line-height:1;padding:0 4px}
+.line .calc{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px;color:var(--muted)}
+.line .calc input{width:96px;padding:8px 10px;text-align:right}
+.line .calc .amt{margin-left:auto;font-weight:700;color:var(--ink);font-size:16px}
+.savebar{position:fixed;left:0;right:0;bottom:calc(var(--tabh) + env(safe-area-inset-bottom));z-index:15;
+  background:#fff;border-top:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:12px}
+.savebar .tot{flex:1} .savebar .tot b{display:block;font-size:20px}
+.savebar .btn{min-width:150px}
+
+/* invoice detail */
+.kv{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:15px}
+.kv span:first-child{color:var(--muted)}
+table.lines{width:100%;border-collapse:collapse;font-size:14px}
+table.lines th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;border-bottom:1px solid var(--line);padding:6px 4px}
+table.lines td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+table.lines .n{text-align:right;white-space:nowrap}
+.grand{display:flex;justify-content:space-between;font-size:18px;font-weight:700;padding-top:10px}
+.banner{padding:12px 14px;border-radius:12px;margin-bottom:12px;font-weight:600}
+.banner.ok{background:var(--acc-soft);color:var(--acc-dark)}
+.banner.warn{background:var(--amber-soft);color:var(--amber)}
+.banner.err{background:var(--red-soft);color:var(--red)}
+
+/* price editor */
+.pr{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.pr:last-child{border-bottom:0}
+.pr .main{flex:1;min-width:0}
+.pr input{width:120px;text-align:right;padding:9px 10px}
+.pr.changed input{border-color:var(--acc);background:var(--acc-soft)}
+
+/* login */
+.login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
+  padding-top:calc(env(safe-area-inset-top) + 24px)}
+.login .card{width:100%;max-width:380px;padding:24px}
+.login .logo{width:64px;height:64px;border-radius:16px;margin:0 auto 12px;display:block}
+.login h1{text-align:center;font-size:22px;margin:0 0 4px}
+
+/* modal + toast */
+.modal{position:fixed;inset:0;z-index:50;background:rgba(15,23,32,.45);display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--bg);width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;
+  padding:16px 14px calc(16px + env(safe-area-inset-bottom))}
+.sheet .hd{display:flex;align-items:center;margin-bottom:12px}
+.sheet .hd h2{flex:1;margin:0}
+.sheet .hd button{border:0;background:#e6eaee;border-radius:99px;width:32px;height:32px;font-size:18px}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translateX(-50%);z-index:60;
+  background:#15212c;color:#fff;padding:11px 16px;border-radius:12px;font-size:14px;max-width:92vw;
+  box-shadow:0 6px 20px rgba(0,0,0,.2);opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.show{opacity:1} #toast.err{background:var(--red)}
+.spin{display:flex;justify-content:center;padding:40px;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.preview{font-family:ui-monospace,Menlo,monospace;font-size:17px;font-weight:700;background:var(--acc-soft);color:var(--acc-dark);
+  padding:10px 12px;border-radius:10px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div id="root"><div class="spin">Loading…</div></div>
+<div id="toast"></div>
+
+<script>
+/* =====================================================================
+   CONFIGURATION
+   ===================================================================== */
+const CONFIG = {
+  supabaseUrl: 'https://vlojgkspaxppubudybes.supabase.co',
+  supabaseKey: 'sb_publishable_EVcToqb4Bh3KSrV9CseyMg_hplBwC2c',
+  loginDomain: 'mybills.app'          // users are created in Supabase as username@mybills.app
+};
+
+/* =====================================================================
+   SETUP + HELPERS
+   ===================================================================== */
+let sb = null;
+try {
+  sb = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey,
+    { auth: { persistSession: true, autoRefreshToken: true } });
+} catch (e) { /* shown in boot() */ }
+
+const S = {
+  user: null, profile: null, settings: null,
+  customers: [], items: [], prices: new Map(),
+  tab: 'bill', masterTab: 'customers', priceCustomer: '',
+  bill: null, invSearch: ''
+};
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const n2 = v => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = v => '₹' + n2(v);
+const qtyFmt = v => String(Number(v));
+const isAdmin = () => S.profile && S.profile.role === 'admin';
+const pkey = (c, i) => c + '_' + i;
+const priceOf = (c, i) => S.prices.get(pkey(c, i));
+const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function fmtDate(s) { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}-${m}-${y}`; }
+
+let toastTimer;
+function toast(msg, isErr) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = '', isErr ? 4500 : 2500);
+}
+function errText(e) {
+  const m = (e && (e.message || e.error_description)) || String(e);
+  if (/duplicate key|23505/.test(m) || (e && e.code === '23505')) return 'This name already exists.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'No internet connection. Please try again.';
+  if (/JWT expired/i.test(m)) return 'Session expired. Please log in again.';
+  return m;
+}
+function fail(e) { console.error(e); toast(errText(e), true); }
+
+async function fetchAll(table, select, orders) {
+  const size = 1000; let from = 0, out = [];
+  for (;;) {
+    let q = sb.from(table).select(select).range(from, from + size - 1);
+    for (const o of orders) q = q.order(o);
+    const { data, error } = await q;
+    if (error) throw error;
+    out = out.concat(data);
+    if (data.length < size) break;
+    from += size;
+  }
+  return out;
+}
+
+async function loadSettings() {
+  const { data, error } = await sb.from('business_settings').select('*').eq('id', 1).single();
+  if (error) throw error;
+  S.settings = data;
+}
+async function loadCustomers() { S.customers = (await fetchAll('customers', '*', ['id'])).sort(byName); }
+async function loadItems() { S.items = (await fetchAll('items', '*', ['id'])).sort(byName); }
+async function loadPrices() {
+  const rows = await fetchAll('customer_prices', 'customer_id,item_id,price', ['customer_id', 'item_id']);
+  S.prices = new Map(rows.map(r => [pkey(r.customer_id, r.item_id), Number(r.price)]));
+}
+async function loadAll() { await Promise.all([loadSettings(), loadCustomers(), loadItems(), loadPrices()]); }
+
+/* =====================================================================
+   BOOT + LOGIN
+   ===================================================================== */
+async function boot() {
+  if (!sb) { $('#root').innerHTML = '<div class="login"><div class="card"><div class="banner err">Could not load. Check your internet connection and reopen the app.</div></div></div>'; return; }
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return showLogin();
+    await startApp(session.user);
+  } catch (e) { showLogin(errText(e)); }
+}
+
+function showLogin(message) {
+  $('#root').innerHTML = `
+  <div class="login"><form class="card" id="loginForm" autocomplete="on">
+    <img class="logo" src="icon.png" alt="" onerror="this.style.display='none'">
+    <h1>Invoices</h1>
+    <p class="muted small" style="text-align:center;margin:0 0 18px">Log in to continue</p>
+    ${message ? `<div class="banner err">${esc(message)}</div>` : ''}
+    <label class="f">Username<input id="lu" name="username" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" required></label>
+    <label class="f">Password<input id="lp" name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary block" id="lb" type="submit">Log in</button>
+  </form></div>`;
+  $('#loginForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const u = $('#lu').value.trim().toLowerCase().replace(/@.*$/, '');
+    const p = $('#lp').value;
+    const b = $('#lb'); b.disabled = true; b.textContent = 'Logging in…';
+    try {
+      const { data, error } = await sb.auth.signInWithPassword({ email: `${u}@${CONFIG.loginDomain}`, password: p });
+      if (error) throw error;
+      await startApp(data.user);
+    } catch (e) {
+      b.disabled = false; b.textContent = 'Log in';
+      toast(/invalid login/i.test(e.message || '') ? 'Wrong username or password' : errText(e), true);
+    }
+  };
+}
+
+async function startApp(user) {
+  $('#root').innerHTML = '<div class="spin">Loading your data…</div>';
+  S.user = user;
+  const { data: prof, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  if (error || !prof || !prof.active) {
+    await sb.auth.signOut();
+    return showLogin(prof && !prof.active ? 'Your account is disabled. Please contact the admin.' :
+      'Your user profile was not found. Please contact the admin.');
+  }
+  S.profile = prof;
+  try { await loadAll(); } catch (e) { return showLogin(errText(e)); }
+  newBill();
+  renderShell();
+  go('bill');
+}
+
+async function logout() {
+  if (!confirm('Log out of this phone?')) return;
+  S.profile = null; S.user = null;
+  await sb.auth.signOut();
+  showLogin();
+}
+
+/* =====================================================================
+   SHELL + NAVIGATION
+   ===================================================================== */
+const ICONS = {
+  bill: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="4"/></svg>',
+  invoices: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
+  masters: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M9 10v10"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
+};
+
+function renderShell() {
+  const tabs = [['bill', 'New Bill'], ['invoices', 'Invoices']];
+  if (isAdmin()) tabs.push(['masters', 'Masters']);
+  tabs.push(['settings', 'Settings']);
+  $('#root').innerHTML = `
+    <header class="top"><div class="title" id="hdTitle"></div>
+      <div class="who">${esc(S.profile.full_name || S.profile.username)} · ${isAdmin() ? 'Admin' : 'Billing'}</div></header>
+    <main id="view"></main>
+    <div id="savebarSlot"></div>
+    <nav class="tabs">${tabs.map(([k, l]) =>
+      `<button data-tab="${k}">${ICONS[k]}<span>${l}</span></button>`).join('')}</nav>`;
+  $$('nav.tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
+  $('#hdTitle').textContent = S.settings.business_name || 'Invoices';
+}
+
+function go(tab) {
+  S.tab = tab;
+  $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#savebarSlot').innerHTML = '';
+  $('#view').className = '';
+  window.scrollTo(0, 0);
+  ({ bill: renderBill, invoices: renderInvoices, masters: renderMasters, settings: renderSettings }[tab])();
+}
+
+/* =====================================================================
+   NEW BILL
+   ===================================================================== */
+function newBill() { S.bill = { customer_id: '', date: todayStr(), lines: [], notes: '' }; }
+
+function renderBill() {
+  const b = S.bill;
+  const custs = S.customers.filter(c => c.active || String(c.id) === String(b.customer_id));
+  const cid = b.customer_id ? Number(b.customer_id) : null;
+  const usedIds = new Set(b.lines.map(l => l.item_id));
+  const activeItems = S.items.filter(i => i.active);
+  const priced = cid ? activeItems.filter(i => priceOf(cid, i.id) !== undefined) : [];
+  const unpriced = cid ? activeItems.filter(i => priceOf(cid, i.id) === undefined) : [];
+
+  $('#view').className = 'has-savebar';
+  $('#view').innerHTML = `
+    <div class="card">
+      <label class="f">Customer
+        <select id="bCust"><option value="">Select customer…</option>
+          ${custs.map(c => `<option value="${c.id}" ${String(c.id) === String(b.customer_id) ? 'selected' : ''}>${esc(c.name)}${c.city ? ' — ' + esc(c.city) : ''}</option>`).join('')}
+        </select></label>
+      <label class="f" style="margin-bottom:0">Invoice date<input type="date" id="bDate" value="${esc(b.date)}"></label>
+    </div>
+    <div class="card">
+      <h3>Items</h3>
+      ${!cid ? '<div class="muted small" style="margin-bottom:10px">Select a customer first.</div>' : ''}
+      <div id="bLines">${b.lines.map((l, idx) => lineHtml(l, idx, cid)).join('')}</div>
+      ${cid ? `
+      <select id="bAdd">
+        <option value="">+ Add item…</option>
+        ${priced.map(i => `<option value="${i.id}">${esc(i.name)} — ${money(priceOf(cid, i.id))}${usedIds.has(i.id) ? ' (added)' : ''}</option>`).join('')}
+        ${unpriced.length ? `<optgroup label="No price for this customer">${unpriced.map(i =>
+          `<option value="" disabled>${esc(i.name)} — no price</option>`).join('')}</optgroup>` : ''}
+      </select>
+      ${priced.length === 0 ? `<div class="banner warn" style="margin:10px 0 0">No prices are set for this customer.${isAdmin() ? ' Add them in Masters → Prices.' : ' Ask the admin to add them.'}</div>` : ''}` : ''}
+    </div>
+    <div class="card">
+      <label class="f" style="margin-bottom:0">Notes (optional)<textarea id="bNotes" placeholder="e.g. Vehicle no., PO number">${esc(b.notes)}</textarea></label>
+    </div>`;
+
+  $('#savebarSlot').innerHTML = `
+    <div class="savebar"><div class="tot"><span class="muted small">Total</span><b id="bTotal">${money(billTotal())}</b></div>
+      <button class="btn primary" id="bSave">Save invoice</button></div>`;
+
+  $('#bCust').onchange = e => { b.customer_id = e.target.value; renderBill(); };
+  $('#bDate').onchange = e => { b.date = e.target.value; };
+  $('#bNotes').oninput = e => { b.notes = e.target.value; };
+  if ($('#bAdd')) $('#bAdd').onchange = e => {
+    const id = Number(e.target.value); if (!id) return;
+    let idx = b.lines.findIndex(l => l.item_id === id);
+    if (idx < 0) { b.lines.push({ item_id: id, qty: '' }); idx = b.lines.length - 1; }
+    renderBill();
+    const q = $(`#bLines input[data-idx="${idx}"]`); if (q) { q.focus(); q.select(); }
+  };
+  $$('#bLines input[data-idx]').forEach(inp => inp.oninput = e => {
+    const idx = Number(e.target.dataset.idx);
+    b.lines[idx].qty = e.target.value;
+    const rate = priceOf(cid, b.lines[idx].item_id);
+    $(`#amt${idx}`).textContent = rate === undefined ? '—' : money(Math.round(Number(e.target.value || 0) * rate * 100) / 100);
+    $('#bTotal').textContent = money(billTotal());
+  });
+  $$('#bLines .x').forEach(x => x.onclick = () => { b.lines.splice(Number(x.dataset.idx), 1); renderBill(); });
+  $('#bSave').onclick = saveBill;
+  updateSaveState();
+}
+
+function lineHtml(l, idx, cid) {
+  const it = S.items.find(i => i.id === l.item_id) || { name: '(deleted item)', unit: '' };
+  const rate = cid ? priceOf(cid, l.item_id) : undefined;
+  const amt = rate === undefined ? null : Math.round(Number(l.qty || 0) * rate * 100) / 100;
+  return `<div class="line ${rate === undefined ? 'bad' : ''}">
+    <div class="top"><div class="name">${esc(it.name)}${rate === undefined ? '<div class="small" style="color:var(--red);font-weight:600">No price for this customer — remove it</div>' : ''}</div>
+      <button class="x" data-idx="${idx}" aria-label="Remove">×</button></div>
+    <div class="calc"><input type="text" inputmode="decimal" data-idx="${idx}" value="${esc(l.qty)}" placeholder="Qty">
+      <span>${esc(it.unit || '')} × ${rate === undefined ? '—' : money(rate)}</span>
+      <span class="amt" id="amt${idx}">${amt === null ? '—' : money(amt)}</span></div>
+  </div>`;
+}
+
+function billTotal() {
+  const cid = Number(S.bill.customer_id);
+  return S.bill.lines.reduce((s, l) => {
+    const r = priceOf(cid, l.item_id);
+    return s + (r === undefined ? 0 : Math.round(Number(l.qty || 0) * r * 100) / 100);
+  }, 0);
+}
+function updateSaveState() {
+  const b = S.bill, cid = Number(b.customer_id);
+  const ok = cid && b.lines.length && b.lines.every(l => priceOf(cid, l.item_id) !== undefined);
+  $('#bSave').disabled = !ok;
+}
+
+async function saveBill() {
+  const b = S.bill, cid = Number(b.customer_id);
+  if (!cid) return toast('Select a customer', true);
+  if (!b.lines.length) return toast('Add at least one item', true);
+  for (const l of b.lines) {
+    const q = Number(l.qty);
+    if (!(q > 0)) {
+      const it = S.items.find(i => i.id === l.item_id);
+      return toast(`Enter a quantity for ${it ? it.name : 'each item'}`, true);
+    }
+  }
+  if (!b.date) return toast('Select the invoice date', true);
+  const btn = $('#bSave'); btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const { data, error } = await sb.rpc('create_invoice', {
+      p_customer_id: cid, p_invoice_date: b.date,
+      p_lines: b.lines.map(l => ({ item_id: l.item_id, qty: Number(l.qty) })),
+      p_notes: b.notes || null
+    });
+    if (error) throw error;
+    newBill();
+    S.tab = 'invoices';
+    $$('nav.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === 'invoices'));
+    $('#savebarSlot').innerHTML = '';
+    $('#view').className = '';
+    await openInvoice(data.id, true);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Save invoice';
+    fail(e);
+    if (/No price set/i.test(e.message || '')) { await loadPrices(); renderBill(); }
+  }
+}
+
+/* =====================================================================
+   INVOICES
+   ===================================================================== */
+function renderInvoices() {
+  $('#view').innerHTML = `
+    <div class="toolbar"><input type="search" id="iSearch" placeholder="Search invoice no. or customer" value="${esc(S.invSearch)}"></div>
+    <div id="iList"><div class="spin">Loading…</div></div>`;
+  let t;
+  $('#iSearch').oninput = e => { S.invSearch = e.target.value; clearTimeout(t); t = setTimeout(loadInvoiceList, 350); };
+  loadInvoiceList();
+}
+
+async function loadInvoiceList() {
+  const box = $('#iList'); if (!box) return;
+  try {
+    let q = sb.from('invoices').select('id,invoice_no,invoice_date,customer_name,grand_total,status')
+      .order('id', { ascending: false }).limit(100);
+    const term = S.invSearch.trim().replace(/[,()*%\\"]/g, ' ').trim();
+    if (term) q = q.or(`invoice_no.ilike.*${term}*,customer_name.ilike.*${term}*`);
+    const { data, error } = await q;
+    if (error) throw error;
+    if (!$('#iList')) return;
+    if (!data.length) { box.innerHTML = `<div class="list"><div class="empty">${term ? 'No matching invoices.' : 'No invoices yet.'}</div></div>`; return; }
+    box.innerHTML = `<div class="list">${data.map(r => `
+      <button class="li" data-id="${r.id}"><div class="main">
+        <div class="t">${esc(r.invoice_no)} ${r.status === 'cancelled' ? '<span class="tag red">Cancelled</span>' : ''}</div>
+        <div class="s">${esc(r.customer_name)} · ${fmtDate(r.invoice_date)}</div></div>
+        <div class="amt" ${r.status === 'cancelled' ? 'style="text-decoration:line-through;color:var(--muted)"' : ''}>${money(r.grand_total)}</div>
+      </button>`).join('')}</div>
+      ${data.length === 100 ? '<p class="muted small" style="text-align:center">Showing the latest 100. Search to find older invoices.</p>' : ''}`;
+    $$('#iList .li').forEach(li => li.onclick = () => openInvoice(Number(li.dataset.id)));
+  } catch (e) { box.innerHTML = `<div class="banner err">${esc(errText(e))}</div>`; }
+}
+
+async function fetchInvoice(id) {
+  const { data, error } = await sb.from('invoices').select('*, invoice_lines(*)').eq('id', id).single();
+  if (error) throw error;
+  data.invoice_lines.sort((a, b) => a.line_no - b.line_no);
+  return data;
+}
+
+async function openInvoice(id, justCreated) {
+  $('#view').innerHTML = '<div class="spin">Loading invoice…</div>';
+  let inv;
+  try { inv = await fetchInvoice(id); } catch (e) { fail(e); return renderInvoices(); }
+  const cancelled = inv.status === 'cancelled';
+  const addr = [inv.customer_address, [inv.customer_city, inv.customer_state, inv.customer_pincode].filter(Boolean).join(', ')].filter(Boolean);
+  $('#view').innerHTML = `
+    <button class="btn sm" id="iBack" style="margin-bottom:12px">‹ Invoices</button>
+    ${justCreated ? `<div class="banner ok">Invoice ${esc(inv.invoice_no)} saved.</div>` : ''}
+    ${cancelled ? `<div class="banner err">Cancelled${inv.cancel_reason ? ': ' + esc(inv.cancel_reason) : ''}</div>` : ''}
+    <div class="card">
+      <h2 style="margin-top:0">${esc(inv.invoice_no)}</h2>
+      <div class="kv"><span>Date</span><span>${fmtDate(inv.invoice_date)}</span></div>
+      <div class="kv"><span>Customer</span><span class="right"><b>${esc(inv.customer_name)}</b>${addr.map(a => '<br><span class="small muted">' + esc(a) + '</span>').join('')}</span></div>
+      ${inv.customer_gstin ? `<div class="kv"><span>GSTIN</span><span>${esc(inv.customer_gstin)}</span></div>` : ''}
+    </div>
+    <div class="card">
+      <table class="lines"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead>
+      <tbody>${inv.invoice_lines.map(l => `<tr><td>${esc(l.item_name)}</td><td class="n">${qtyFmt(l.qty)} ${esc(l.unit || '')}</td>
+        <td class="n">${n2(l.rate)}</td><td class="n">${n2(l.amount)}</td></tr>`).join('')}</tbody></table>
+      <div class="grand"><span>Total</span><span>${money(inv.grand_total)}</span></div>
+      <div class="small muted" style="margin-top:4px">${esc(amountInWords(Number(inv.grand_total)))}</div>
+      ${inv.notes ? `<div class="small" style="margin-top:10px"><span class="muted">Notes:</span> ${esc(inv.notes)}</div>` : ''}
+    </div>
+    <div class="btns" style="margin-bottom:10px">
+      <button class="btn primary" id="iShare">Share PDF</button>
+      <button class="btn" id="iDown">Download PDF</button>
+    </div>
+    ${justCreated ? '<button class="btn block" id="iNew" style="margin-bottom:10px">+ New bill</button>' : ''}
+    ${isAdmin() && !cancelled ? '<button class="btn danger block" id="iCancel">Cancel invoice</button>' : ''}`;
+  $('#iBack').onclick = () => renderInvoices();
+  $('#iShare').onclick = () => sharePdf(inv);
+  $('#iDown').onclick = () => { try { buildPdf(inv).save(pdfName(inv)); } catch (e) { fail(e); } };
+  if ($('#iNew')) $('#iNew').onclick = () => go('bill');
+  if ($('#iCancel')) $('#iCancel').onclick = async () => {
+    const reason = prompt(`Cancel ${inv.invoice_no}?\nThe number will not be reused.\n\nReason for cancelling:`);
+    if (reason === null) return;
+    if (!reason.trim()) return toast('A reason is required', true);
+    try {
+      const { error } = await sb.rpc('cancel_invoice', { p_invoice_id: inv.id, p_reason: reason.trim() });
+      if (error) throw error;
+      toast('Invoice cancelled');
+      openInvoice(inv.id);
+    } catch (e) { fail(e); }
+  };
+}
+
+/* =====================================================================
+   PDF
+   ===================================================================== */
+function pdfName(inv) { return inv.invoice_no.replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf'; }
+
+function buildPdf(inv) {
+  const s = S.settings;
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const W = 210, M = 14, R = W - M;
+  const acc = [15, 118, 110];
+
+  // Business block (left)
+  doc.setTextColor(20, 30, 40);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+  doc.text(doc.splitTextToSize(s.business_name || '', 110), M, 18);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  let y = 24;
+  const biz = [s.address, [s.city, s.state, s.pincode].filter(Boolean).join(', '),
+    s.phone ? 'Phone: ' + s.phone : '', s.email ? 'Email: ' + s.email : '', s.gstin ? 'GSTIN: ' + s.gstin : ''].filter(Boolean);
+  for (const t of biz) for (const ln of doc.splitTextToSize(t, 110)) { doc.text(ln, M, y); y += 4.4; }
+
+  // Invoice block (right)
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...acc);
+  doc.text('INVOICE', R, 19, { align: 'right' });
+  doc.setTextColor(20, 30, 40); doc.setFontSize(10);
+  doc.text('Invoice No:', R - 78, 27); doc.setFont('helvetica', 'normal'); doc.text(inv.invoice_no, R, 27, { align: 'right' });
+  doc.setFont('helvetica', 'bold'); doc.text('Date:', R - 78, 32.5); doc.setFont('helvetica', 'normal');
+  doc.text(fmtDate(inv.invoice_date), R, 32.5, { align: 'right' });
+
+  y = Math.max(y, 38) + 2;
+  doc.setDrawColor(...acc); doc.setLineWidth(0.6); doc.line(M, y, R, y); y += 7;
+
+  // Bill to
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(100, 116, 130);
+  doc.text('BILL TO', M, y); y += 5;
+  doc.setTextColor(20, 30, 40); doc.setFontSize(11); doc.text(inv.customer_name, M, y); y += 5;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  const cust = [inv.customer_address, [inv.customer_city, inv.customer_state, inv.customer_pincode].filter(Boolean).join(', '),
+    inv.customer_phone ? 'Phone: ' + inv.customer_phone : '', inv.customer_gstin ? 'GSTIN: ' + inv.customer_gstin : ''].filter(Boolean);
+  for (const t of cust) for (const ln of doc.splitTextToSize(t, 120)) { doc.text(ln, M, y); y += 4.4; }
+  y += 3;
+
+  // Lines table
+  const hasHsn = inv.invoice_lines.some(l => l.hsn_code);
+  const head = ['#', 'Item', ...(hasHsn ? ['HSN'] : []), 'Qty', 'Rate (Rs.)', 'Amount (Rs.)'];
+  const body = inv.invoice_lines.map(l => [l.line_no, l.item_name, ...(hasHsn ? [l.hsn_code || ''] : []),
+    qtyFmt(l.qty) + (l.unit ? ' ' + l.unit : ''), n2(l.rate), n2(l.amount)]);
+  const numCols = {}; const base = hasHsn ? 3 : 2;
+  [base, base + 1, base + 2].forEach(c => numCols[c] = { halign: 'right' });
+  numCols[0] = { halign: 'center', cellWidth: 9 };
+  doc.autoTable({
+    startY: y, head: [head], body, theme: 'grid', margin: { left: M, right: M },
+    styles: { fontSize: 9.5, cellPadding: 2.2, textColor: [20, 30, 40], lineColor: [220, 226, 232] },
+    headStyles: { fillColor: acc, textColor: 255, fontStyle: 'bold' },
+    columnStyles: numCols,
+    didParseCell: d => { if (d.section === 'head' && d.column.index >= base) d.cell.styles.halign = 'right'; }
+  });
+  y = doc.lastAutoTable.finalY + 7;
+  if (y > 250) { doc.addPage(); y = 20; }
+
+  // Total
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+  doc.text('Total', R - 55, y); doc.text('Rs. ' + n2(inv.grand_total), R, y, { align: 'right' });
+  y += 6;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  for (const ln of doc.splitTextToSize(amountInWords(Number(inv.grand_total)), R - M)) { doc.text(ln, M, y); y += 4.4; }
+  y += 3;
+  if (inv.notes) { doc.setFont('helvetica', 'bold'); doc.text('Notes:', M, y); doc.setFont('helvetica', 'normal');
+    for (const ln of doc.splitTextToSize(inv.notes, R - M - 14)) { doc.text(ln, M + 14, y); y += 4.4; } y += 2; }
+  if (s.bank_details) { doc.setFont('helvetica', 'bold'); doc.text('Bank details', M, y); y += 4.6; doc.setFont('helvetica', 'normal');
+    for (const ln of doc.splitTextToSize(s.bank_details, 110)) { doc.text(ln, M, y); y += 4.4; } }
+
+  // Signature + footer
+  const sy = Math.max(y + 10, 255);
+  if (sy > 280) { doc.addPage(); }
+  const fy = sy > 280 ? 255 : sy;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
+  doc.text('For ' + (s.business_name || ''), R, fy, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.text('Authorised Signatory', R, fy + 14, { align: 'right' });
+  if (s.footer_note) { doc.setFontSize(9); doc.setTextColor(100, 116, 130); doc.text(s.footer_note, W / 2, 290, { align: 'center' }); }
+
+  if (inv.status === 'cancelled') {
+    const pages = doc.getNumberOfPages();
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      doc.setGState(new doc.GState({ opacity: 0.18 }));
+      doc.setTextColor(198, 40, 40); doc.setFont('helvetica', 'bold'); doc.setFontSize(80);
+      doc.text('CANCELLED', W / 2, 170, { align: 'center', angle: 30 });
+      doc.setGState(new doc.GState({ opacity: 1 }));
+    }
+  }
+  return doc;
+}
+
+async function sharePdf(inv) {
+  let file, doc;
+  try {
+    doc = buildPdf(inv);
+    file = new File([doc.output('blob')], pdfName(inv), { type: 'application/pdf' });
+  } catch (e) { return fail(e); }
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: inv.invoice_no }); }
+    catch (e) { if (e.name !== 'AbortError') doc.save(pdfName(inv)); }
+  } else {
+    doc.save(pdfName(inv));
+  }
+}
+
+function amountInWords(n) {
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
+    'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : '');
+  const three = x => x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' + two(x % 100) : '') : two(x);
+  const words = x => {
+    if (x === 0) return 'Zero';
+    const out = [];
+    const cr = Math.floor(x / 1e7); x %= 1e7;
+    const lk = Math.floor(x / 1e5); x %= 1e5;
+    const th = Math.floor(x / 1e3); x %= 1e3;
+    if (cr) out.push(words(cr) + ' Crore');
+    if (lk) out.push(two(lk) + ' Lakh');
+    if (th) out.push(two(th) + ' Thousand');
+    if (x) out.push(three(x));
+    return out.join(' ');
+  };
+  const total = Math.round(n * 100);
+  const rs = Math.floor(total / 100), ps = total % 100;
+  return 'Rupees ' + words(rs) + (ps ? ' and ' + two(ps) + ' Paise' : '') + ' Only';
+}
+
+/* =====================================================================
+   MASTERS (admin)
+   ===================================================================== */
+function renderMasters() {
+  if (!isAdmin()) return go('bill');
+  const t = S.masterTab;
+  $('#view').innerHTML = `
+    <div class="seg">${[['customers', 'Customers'], ['items', 'Items'], ['prices', 'Prices']].map(([k, l]) =>
+      `<button data-m="${k}" class="${t === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div id="mBody"></div>`;
+  $$('.seg button').forEach(b => b.onclick = () => { S.masterTab = b.dataset.m; renderMasters(); });
+  ({ customers: renderCustomers, items: renderItems, prices: renderPrices })[t]();
+}
+
+const CUST_FIELDS = [
+  ['name', 'Name *'], ['address', 'Address', 'textarea'], ['city', 'City'], ['state', 'State'],
+  ['pincode', 'PIN code', 'text', 'numeric'], ['gstin', 'GSTIN'], ['phone', 'Phone', 'tel'], ['email', 'Email', 'email']
+];
+const ITEM_FIELDS = [['name', 'Name *'], ['unit', 'Unit (e.g. Nos, Kg, Bag)'], ['hsn_code', 'HSN code']];
+
+function masterList(kind) {
+  const rows = kind === 'customers' ? S.customers : S.items;
+  const label = kind === 'customers' ? 'customer' : 'item';
+  $('#mBody').innerHTML = `
+    <div class="toolbar"><input type="search" id="mSearch" placeholder="Search ${label}s">
+      <button class="btn primary" id="mAdd">+ Add</button></div>
+    <div id="mList"></div>
+    <button class="btn block" id="mImport">Import from CSV</button>`;
+  const draw = () => {
+    const q = $('#mSearch').value.trim().toLowerCase();
+    const list = rows.filter(r => !q || r.name.toLowerCase().includes(q) || (r.city || '').toLowerCase().includes(q));
+    $('#mList').innerHTML = `<div class="list">${list.length ? list.map(r => `
+      <button class="li" data-id="${r.id}"><div class="main"><div class="t">${esc(r.name)} ${r.active ? '' : '<span class="tag grey">Inactive</span>'}</div>
+        <div class="s">${kind === 'customers' ? esc([r.city, r.phone, r.gstin].filter(Boolean).join(' · ') || '—')
+          : esc([r.unit, r.hsn_code ? 'HSN ' + r.hsn_code : ''].filter(Boolean).join(' · '))}</div></div>
+        <span class="muted">›</span></button>`).join('') : `<div class="empty">No ${label}s${q ? ' found' : ' yet'}.</div>`}</div>`;
+    $$('#mList .li').forEach(li => li.onclick = () => editMaster(kind, rows.find(r => r.id === Number(li.dataset.id))));
+  };
+  $('#mSearch').oninput = draw;
+  $('#mAdd').onclick = () => editMaster(kind, null);
+  $('#mImport').onclick = () => importCsv(kind);
+  draw();
+}
+function renderCustomers() { masterList('customers'); }
+function renderItems() { masterList('items'); }
+
+function editMaster(kind, row) {
+  const fields = kind === 'customers' ? CUST_FIELDS : ITEM_FIELDS;
+  const label = kind === 'customers' ? 'Customer' : 'Item';
+  const v = row || { active: true, unit: 'Nos' };
+  openModal(row ? `Edit ${label.toLowerCase()}` : `New ${label.toLowerCase()}`, `
+    <div class="card">
+      ${fields.map(([k, l, type, im]) => `<label class="f">${l}${type === 'textarea'
+        ? `<textarea data-k="${k}">${esc(v[k])}</textarea>`
+        : `<input data-k="${k}" type="${type || 'text'}" ${im ? `inputmode="${im}"` : ''} value="${esc(v[k])}" ${k === 'gstin' ? 'autocapitalize="characters"' : ''}>`}</label>`).join('')}
+      <label style="display:flex;align-items:center"><input type="checkbox" data-k="active" ${v.active ? 'checked' : ''}>Active</label>
+      <p class="small muted" style="margin:8px 0 0">Inactive ${label.toLowerCase()}s are hidden when billing but kept for old invoices.</p>
+    </div>
+    <button class="btn primary block" id="fSave">Save</button>`, async modal => {
+    $('#fSave', modal).onclick = async () => {
+      const obj = {};
+      $$('[data-k]', modal).forEach(el => {
+        obj[el.dataset.k] = el.type === 'checkbox' ? el.checked : (el.value.trim() || null);
+      });
+      if (!obj.name) return toast('Name is required', true);
+      if (obj.gstin) obj.gstin = obj.gstin.toUpperCase();
+      if (kind === 'items' && !obj.unit) obj.unit = 'Nos';
+      const btn = $('#fSave', modal); btn.disabled = true;
+      try {
+        const q = row ? sb.from(kind).update(obj).eq('id', row.id) : sb.from(kind).insert(obj);
+        const { error } = await q;
+        if (error) throw error;
+        await (kind === 'customers' ? loadCustomers() : loadItems());
+        closeModal(); toast('Saved'); renderMasters();
+      } catch (e) { btn.disabled = false; fail(e); }
+    };
+  });
+}
+
+/* ---- Prices ---- */
+function renderPrices() {
+  const custs = S.customers.filter(c => c.active);
+  const cid = Number(S.priceCustomer) || null;
+  $('#mBody').innerHTML = `
+    <div class="card">
+      <label class="f" style="margin-bottom:0">Customer
+        <select id="pCust"><option value="">Select customer…</option>
+          ${custs.map(c => `<option value="${c.id}" ${c.id === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    </div>
+    ${cid ? `
+      <div class="toolbar"><input type="search" id="pSearch" placeholder="Search items"></div>
+      <p class="small muted" style="margin:-4px 2px 10px">Leave a price blank to block that item for this customer.</p>
+      <div class="list" id="pList"></div>
+      <div class="btns" style="margin-bottom:10px"><button class="btn" id="pCopy">Copy from customer…</button>
+        <button class="btn primary" id="pSave">Save prices</button></div>` : ''}
+    <button class="btn block" id="pImport">Import prices from CSV</button>`;
+  $('#pCust').onchange = e => { S.priceCustomer = e.target.value; renderPrices(); };
+  $('#pImport').onclick = () => importCsv('prices');
+  if (!cid) return;
+  const items = S.items.filter(i => i.active);
+  $('#pList').innerHTML = items.length ? items.map(i => {
+    const p = priceOf(cid, i.id);
+    return `<div class="pr" data-name="${esc(i.name.toLowerCase())}"><div class="main"><div style="font-weight:600">${esc(i.name)}</div>
+      <div class="small muted">${esc(i.unit || '')}</div></div>
+      <input inputmode="decimal" data-item="${i.id}" data-orig="${p === undefined ? '' : p}" value="${p === undefined ? '' : p}" placeholder="No price"></div>`;
+  }).join('') : '<div class="empty">Add items first.</div>';
+  $$('#pList input').forEach(inp => inp.oninput = () =>
+    inp.closest('.pr').classList.toggle('changed', inp.value.trim() !== inp.dataset.orig));
+  $('#pSearch').oninput = e => {
+    const q = e.target.value.trim().toLowerCase();
+    $$('#pList .pr').forEach(r => r.classList.toggle('hidden', !!q && !r.dataset.name.includes(q)));
+  };
+  $('#pCopy').onclick = () => {
+    const others = custs.filter(c => c.id !== cid);
+    openModal('Copy prices from', `
+      <p class="small muted">Fills in this customer's blank prices from another customer. Nothing is saved until you tap Save prices.</p>
+      <div class="list">${others.map(c => `<button class="li" data-id="${c.id}"><div class="main"><div class="t">${esc(c.name)}</div></div></button>`).join('') || '<div class="empty">No other customers.</div>'}</div>`,
+      modal => $$('.li', modal).forEach(li => li.onclick = () => {
+        const src = Number(li.dataset.id); let n = 0;
+        $$('#pList input').forEach(inp => {
+          const p = priceOf(src, Number(inp.dataset.item));
+          if (!inp.value.trim() && p !== undefined) { inp.value = p; inp.oninput(); n++; }
+        });
+        closeModal(); toast(`${n} price${n === 1 ? '' : 's'} filled — tap Save prices`);
+      }));
+  };
+  $('#pSave').onclick = async () => {
+    const ups = [], dels = [];
+    for (const inp of $$('#pList input')) {
+      const v = inp.value.trim(), o = inp.dataset.orig, item = Number(inp.dataset.item);
+      if (v === o) continue;
+      if (v === '') { dels.push(item); continue; }
+      const n = Number(v);
+      if (!(n >= 0) || isNaN(n)) return toast(`Invalid price: ${v}`, true);
+      ups.push({ customer_id: cid, item_id: item, price: Math.round(n * 100) / 100 });
+    }
+    if (!ups.length && !dels.length) return toast('No changes');
+    const btn = $('#pSave'); btn.disabled = true;
+    try {
+      if (ups.length) { const { error } = await sb.from('customer_prices').upsert(ups, { onConflict: 'customer_id,item_id' }); if (error) throw error; }
+      if (dels.length) { const { error } = await sb.from('customer_prices').delete().eq('customer_id', cid).in('item_id', dels); if (error) throw error; }
+      await loadPrices(); toast(`Saved ${ups.length + dels.length} change${ups.length + dels.length === 1 ? '' : 's'}`); renderPrices();
+    } catch (e) { btn.disabled = false; fail(e); }
+  };
+}
+
+/* ---- CSV import ---- */
+function parseCsv(text) {
+  const rows = []; let row = [], f = '', q = false;
+  text = text.replace(/^﻿/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(f); f = ''; if (row.some(x => x.trim() !== '')) rows.push(row); row = [];
+    } else f += c;
+  }
+  row.push(f); if (row.some(x => x.trim() !== '')) rows.push(row);
+  if (!rows.length) return [];
+  const head = rows[0].map(h => h.trim().toLowerCase().replace(/[\s-]+/g, '_'));
+  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
+}
+
+const CSV_HELP = {
+  customers: { cols: 'name, address, city, state, pincode, gstin, phone, email', ex: 'name,city,phone\nABC Traders,Kochi,9876543210' },
+  items: { cols: 'name, unit, hsn_code', ex: 'name,unit\nRice 25kg,Bag' },
+  prices: { cols: 'customer, item, price', ex: 'customer,item,price\nABC Traders,Rice 25kg,1250' }
+};
+
+function importCsv(kind) {
+  const h = CSV_HELP[kind];
+  openModal(`Import ${kind}`, `
+    <div class="card">
+      <p class="small" style="margin-top:0">First row must be the column names. Columns: <b>${h.cols}</b>.
+      ${kind === 'prices' ? 'Customer and item names must match the masters exactly.' : 'Names that already exist are skipped.'}</p>
+      <pre class="small" style="background:#f3f5f7;padding:8px;border-radius:8px;overflow:auto">${esc(h.ex)}</pre>
+      <input type="file" id="csvFile" accept=".csv,text/csv,text/plain">
+      <div id="csvInfo" class="small" style="margin-top:10px"></div>
+    </div>
+    <button class="btn primary block" id="csvGo" disabled>Import</button>`, modal => {
+    let rows = [];
+    $('#csvFile', modal).onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      rows = parseCsv(await f.text());
+      const need = kind === 'prices' ? ['customer', 'item', 'price'] : ['name'];
+      const missing = need.filter(c => !rows.length || !(c in rows[0]));
+      $('#csvInfo', modal).innerHTML = missing.length
+        ? `<span style="color:var(--red)">Missing column: ${missing.join(', ')}</span>`
+        : `${rows.length} row${rows.length === 1 ? '' : 's'} found.`;
+      $('#csvGo', modal).disabled = !!missing.length || !rows.length;
+    };
+    $('#csvGo', modal).onclick = async () => {
+      const btn = $('#csvGo', modal); btn.disabled = true; btn.textContent = 'Importing…';
+      try {
+        const msg = kind === 'prices' ? await importPrices(rows) : await importMaster(kind, rows);
+        closeModal(); alert(msg); renderMasters();
+      } catch (e) { btn.disabled = false; btn.textContent = 'Import'; fail(e); }
+    };
+  });
+}
+
+async function importMaster(kind, rows) {
+  const fields = (kind === 'customers' ? CUST_FIELDS : ITEM_FIELDS).map(f => f[0]);
+  const existing = new Set((kind === 'customers' ? S.customers : S.items).map(r => r.name.trim().toLowerCase()));
+  const seen = new Set(); const add = []; let skipped = 0;
+  for (const r of rows) {
+    const name = (r.name || '').trim(); const k = name.toLowerCase();
+    if (!name || existing.has(k) || seen.has(k)) { skipped++; continue; }
+    seen.add(k);
+    const o = {}; for (const f of fields) if (r[f]) o[f] = r[f];
+    if (o.gstin) o.gstin = o.gstin.toUpperCase();
+    if (kind === 'items' && !o.unit) o.unit = 'Nos';
+    add.push(o);
+  }
+  for (let i = 0; i < add.length; i += 500) {
+    const { error } = await sb.from(kind).insert(add.slice(i, i + 500)); if (error) throw error;
+  }
+  await (kind === 'customers' ? loadCustomers() : loadItems());
+  return `${add.length} added, ${skipped} skipped (blank or already exist).`;
+}
+
+async function importPrices(rows) {
+  const cm = new Map(S.customers.map(c => [c.name.trim().toLowerCase(), c.id]));
+  const im = new Map(S.items.map(i => [i.name.trim().toLowerCase(), i.id]));
+  const ups = new Map(); const bad = [];
+  rows.forEach((r, idx) => {
+    const c = cm.get((r.customer || '').toLowerCase()), i = im.get((r.item || '').toLowerCase());
+    const p = Number(String(r.price).replace(/[₹,\s]/g, ''));
+    if (!c || !i || r.price === '' || isNaN(p) || p < 0) { bad.push(idx + 2); return; }
+    ups.set(pkey(c, i), { customer_id: c, item_id: i, price: Math.round(p * 100) / 100 });
+  });
+  const list = Array.from(ups.values());
+  for (let i = 0; i < list.length; i += 500) {
+    const { error } = await sb.from('customer_prices').upsert(list.slice(i, i + 500), { onConflict: 'customer_id,item_id' });
+    if (error) throw error;
+  }
+  await loadPrices();
+  return `${list.length} prices saved.` + (bad.length ? `\n${bad.length} rows skipped (name not found or bad price) — CSV lines: ${bad.slice(0, 20).join(', ')}${bad.length > 20 ? '…' : ''}` : '');
+}
+
+/* =====================================================================
+   SETTINGS
+   ===================================================================== */
+const BIZ_FIELDS = [
+  ['business_name', 'Business name *'], ['address', 'Address', 'textarea'], ['city', 'City'], ['state', 'State'],
+  ['pincode', 'PIN code'], ['phone', 'Phone', 'tel'], ['email', 'Email', 'email'], ['gstin', 'GSTIN'],
+  ['bank_details', 'Bank details (printed on invoice)', 'textarea'], ['footer_note', 'Footer note']
+];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function renderSettings() {
+  const s = S.settings, p = S.profile;
+  $('#view').innerHTML = `
+    <h2>My account</h2>
+    <div class="card">
+      <div class="kv"><span>Username</span><span>${esc(p.username)}</span></div>
+      <div class="kv"><span>Role</span><span>${isAdmin() ? 'Admin' : 'Billing'}</span></div>
+      <div style="height:10px"></div>
+      <label class="f">New password<input type="password" id="np1" autocomplete="new-password"></label>
+      <label class="f">Confirm new password<input type="password" id="np2" autocomplete="new-password"></label>
+      <div class="btns"><button class="btn" id="npSave">Change password</button><button class="btn danger" id="logout">Log out</button></div>
+    </div>
+    ${isAdmin() ? `
+    <h2>Invoice numbering</h2>
+    <div class="card" id="numCard">
+      <div class="small muted" style="margin-bottom:6px">Next invoice number</div>
+      <div class="preview" id="nPreview">…</div>
+      <label class="f">Prefix<input id="nPrefix" value="${esc(s.invoice_prefix)}" autocapitalize="characters"></label>
+      <label class="f" style="margin-bottom:6px">Format<input id="nFormat" value="${esc(s.invoice_format)}" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <div class="chips">${['{PREFIX}', '{FY}', '{YYYY}', '{YY}', '{MM}', '{SEQ}', '/', '-'].map(t => `<button data-tok="${t}">${t}</button>`).join('')}</div>
+      <div>
+        <label class="f">Number digits<input id="nPad" type="number" inputmode="numeric" min="1" max="10" value="${s.seq_padding}"></label>
+        <label class="f">Restart numbering<select id="nReset">
+          ${[['yearly', 'Every financial year'], ['monthly', 'Every month'], ['never', 'Never']].map(([v, l]) => `<option value="${v}" ${s.reset_period === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="f">Financial year starts in<select id="nFy">${MONTHS.map((m, i) => `<option value="${i + 1}" ${s.fy_start_month === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+      <div class="small muted" style="margin-bottom:12px">{PREFIX} prefix · {FY} 2026-27 · {YYYY} 2026 · {YY} 26 · {MM} 12 · {SEQ} running number (required).
+        Changing the format affects new invoices only; saved invoice numbers never change.</div>
+      <div class="small muted" style="margin-bottom:12px">Example with these settings: <b id="nExample"></b></div>
+      <button class="btn primary block" id="nSave">Save numbering</button>
+    </div>
+
+    <h2>Business details</h2>
+    <div class="card" id="bizCard">
+      ${BIZ_FIELDS.map(([k, l, type]) => `<label class="f">${l}${type === 'textarea'
+        ? `<textarea data-k="${k}">${esc(s[k])}</textarea>`
+        : `<input data-k="${k}" type="${type || 'text'}" value="${esc(s[k])}">`}</label>`).join('')}
+      <button class="btn primary block" id="bizSave">Save business details</button>
+    </div>
+
+    <h2>Users</h2>
+    <div id="users"><div class="spin">Loading…</div></div>
+    <p class="small muted">To add a user: in Supabase go to Authentication → Users → Add user, use <b>username@${esc(CONFIG.loginDomain)}</b>
+      as the email, set a password and tick Auto Confirm. They appear here as Billing users.</p>` : ''}
+    <p class="small muted" style="text-align:center;margin-top:24px">Invoices app · logged in as ${esc(p.username)}</p>`;
+
+  $('#npSave').onclick = async () => {
+    const a = $('#np1').value, b = $('#np2').value;
+    if (a.length < 6) return toast('Password must be at least 6 characters', true);
+    if (a !== b) return toast('Passwords do not match', true);
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return fail(error);
+    $('#np1').value = $('#np2').value = ''; toast('Password changed');
+  };
+  $('#logout').onclick = logout;
+  if (!isAdmin()) return;
+
+  // numbering
+  const draft = () => ({ invoice_prefix: $('#nPrefix').value.trim(), invoice_format: $('#nFormat').value.trim(),
+    seq_padding: Number($('#nPad').value), reset_period: $('#nReset').value, fy_start_month: Number($('#nFy').value) });
+  const updEx = () => { const d = draft(); $('#nExample').textContent = d.invoice_format.includes('{SEQ}') ? exampleNumber(d, 1) : '— format must include {SEQ}'; };
+  ['nPrefix', 'nFormat', 'nPad', 'nReset', 'nFy'].forEach(id => { $('#' + id).oninput = updEx; $('#' + id).onchange = updEx; });
+  $$('.chips button').forEach(c => c.onclick = () => {
+    const f = $('#nFormat'); const pos = f.selectionStart ?? f.value.length;
+    f.value = f.value.slice(0, pos) + c.dataset.tok + f.value.slice(f.selectionEnd ?? pos); updEx();
+  });
+  updEx(); loadPreview();
+  $('#nSave').onclick = async () => {
+    const d = draft();
+    if (!d.invoice_format.includes('{SEQ}')) return toast('Format must include {SEQ}', true);
+    if (!(d.seq_padding >= 1 && d.seq_padding <= 10)) return toast('Number digits must be 1 to 10', true);
+    if (d.reset_period === 'monthly' && !d.invoice_format.includes('{MM}'))
+      if (!confirm('Numbering restarts every month but the format has no {MM}. Numbers could repeat and invoices would fail to save. Continue anyway?')) return;
+    if (d.reset_period !== S.settings.reset_period &&
+      !confirm('Changing when numbering restarts starts a new running number. Continue?')) return;
+    try {
+      const { error } = await sb.from('business_settings').update(d).eq('id', 1); if (error) throw error;
+      await loadSettings(); toast('Numbering saved'); loadPreview();
+    } catch (e) { fail(e); }
+  };
+
+  // business
+  $('#bizSave').onclick = async () => {
+    const o = {}; $$('#bizCard [data-k]').forEach(el => o[el.dataset.k] = el.value.trim() || null);
+    if (!o.business_name) return toast('Business name is required', true);
+    if (o.gstin) o.gstin = o.gstin.toUpperCase();
+    try {
+      const { error } = await sb.from('business_settings').update(o).eq('id', 1); if (error) throw error;
+      await loadSettings(); $('#hdTitle').textContent = S.settings.business_name; toast('Business details saved');
+    } catch (e) { fail(e); }
+  };
+  loadUsers();
+}
+
+function exampleNumber(d, seq) {
+  const now = new Date(); const y = now.getFullYear(), m = now.getMonth() + 1;
+  const fs = m >= d.fy_start_month ? y : y - 1;
+  const fy = d.fy_start_month === 1 ? String(fs) : fs + '-' + String((fs + 1) % 100).padStart(2, '0');
+  const s = String(seq).length >= d.seq_padding ? String(seq) : String(seq).padStart(d.seq_padding || 1, '0');
+  return d.invoice_format.split('{PREFIX}').join(d.invoice_prefix).split('{FY}').join(fy)
+    .split('{YYYY}').join(String(y)).split('{YY}').join(String(y).slice(2))
+    .split('{MM}').join(String(m).padStart(2, '0')).split('{SEQ}').join(s);
+}
+
+async function loadPreview() {
+  const el = $('#nPreview'); if (!el) return;
+  const { data, error } = await sb.rpc('preview_invoice_number', { p_date: todayStr() });
+  if ($('#nPreview')) $('#nPreview').textContent = error ? '(could not load)' : data;
+}
+
+async function loadUsers() {
+  const box = $('#users'); if (!box) return;
+  const { data, error } = await sb.from('profiles').select('*').order('username');
+  if (error) { box.innerHTML = `<div class="banner err">${esc(errText(error))}</div>`; return; }
+  box.innerHTML = `<div class="list">${data.map(u => {
+    const me = u.id === S.profile.id;
+    return `<div class="li" style="flex-wrap:wrap" data-id="${u.id}">
+      <div class="main" style="min-width:140px"><div class="t">${esc(u.username)} ${me ? '<span class="tag">You</span>' : ''} ${u.active ? '' : '<span class="tag grey">Disabled</span>'}</div>
+        <input data-f="full_name" value="${esc(u.full_name)}" placeholder="Full name" style="margin-top:6px;padding:8px 10px"></div>
+      <div style="display:flex;flex-direction:column;gap:6px;width:130px">
+        <select data-f="role" ${me ? 'disabled' : ''} style="padding:8px 30px 8px 10px">
+          <option value="billing" ${u.role === 'billing' ? 'selected' : ''}>Billing</option>
+          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option></select>
+        <label class="small" style="display:flex;align-items:center"><input type="checkbox" data-f="active" ${u.active ? 'checked' : ''} ${me ? 'disabled' : ''}>Active</label>
+      </div></div>`;
+  }).join('')}</div>`;
+  $$('#users [data-f]').forEach(el => el.onchange = async () => {
+    const id = el.closest('[data-id]').dataset.id;
+    const val = el.type === 'checkbox' ? el.checked : (el.value.trim() || null);
+    try {
+      const { error } = await sb.from('profiles').update({ [el.dataset.f]: val }).eq('id', id); if (error) throw error;
+      toast('User updated');
+      if (id === S.profile.id) { S.profile[el.dataset.f] = val; }
+      if (el.type === 'checkbox') loadUsers();
+    } catch (e) { fail(e); loadUsers(); }
+  });
+}
+
+/* =====================================================================
+   MODAL
+   ===================================================================== */
+function openModal(title, html, onReady) {
+  closeModal();
+  const m = document.createElement('div');
+  m.className = 'modal'; m.id = 'modal';
+  m.innerHTML = `<div class="sheet"><div class="hd"><h2>${esc(title)}</h2><button aria-label="Close">×</button></div>${html}</div>`;
+  document.body.appendChild(m);
+  document.body.style.overflow = 'hidden';
+  $('.hd button', m).onclick = closeModal;
+  m.onclick = e => { if (e.target === m) closeModal(); };
+  if (onReady) onReady(m);
+}
+function closeModal() { const m = $('#modal'); if (m) m.remove(); document.body.style.overflow = ''; }
+
+/* ===================================================================== */
+if (sb) sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.profile) { S.profile = null; showLogin('You have been logged out.'); } });
+boot();
+</script>
+</body>
+</html>
