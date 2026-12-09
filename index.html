@@ -148,6 +148,24 @@ table.lines .n{text-align:right;white-space:nowrap}
 .datef .dshow svg{width:20px;height:20px;fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .datef input[type=date]{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;-webkit-appearance:none}
 .datef:focus-within .dshow{outline:2px solid var(--acc);outline-offset:-1px;border-color:transparent}
+.pv-sticky{position:sticky;top:calc(env(safe-area-inset-top) + 52px);z-index:5;background:var(--bg);padding:4px 0 10px;margin-bottom:6px}
+.pv-bar{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.pv-bar .seg{margin:0;flex:1}
+.seg.mini button{padding:6px 0;font-size:12px}
+.pv-box{background:#d9dee3;border-radius:12px;padding:8px;overflow:auto;-webkit-overflow-scrolling:touch}
+.pv-box.small-box{max-height:30vh}
+.pv-page{display:block;width:100%;height:auto;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18);margin:0 auto 8px}
+.modal .pv-box{max-height:62vh}
+h3.sec{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:16px 4px 8px}
+.tg{display:flex;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.tg:last-of-type{border-bottom:0}
+.imgrow{display:flex;align-items:center;gap:10px;margin-top:6px;flex-wrap:wrap}
+.imgrow .btn{position:relative}
+.thumb{max-width:120px;max-height:54px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:3px}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.sw{width:32px;height:32px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+.sw.on{box-shadow:0 0 0 2px var(--ink)}
+.swatches input[type=color]{width:44px;height:34px;padding:2px;border-radius:8px}
 .preview{font-family:ui-monospace,Menlo,monospace;font-size:17px;font-weight:700;background:var(--acc-soft);color:var(--acc-dark);
   padding:10px 12px;border-radius:10px;margin-bottom:12px}
 </style>
@@ -180,7 +198,8 @@ const S = {
   customers: [], items: [], prices: new Map(),
   tab: 'new', masterTab: 'customers', priceCustomer: '',
   bill: null, invSearch: '',
-  ordFilter: 'pending', ordSearch: '', ordSel: new Set(), pending: []
+  ordFilter: 'pending', ordSearch: '', ordSel: new Set(), pending: [],
+  templates: [], templatesReady: false
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -273,7 +292,7 @@ async function loadPrices() {
   const rows = await fetchAll('customer_prices', 'customer_id,item_id,price', ['customer_id', 'item_id']);
   S.prices = new Map(rows.map(r => [pkey(r.customer_id, r.item_id), Number(r.price)]));
 }
-async function loadAll() { await Promise.all([loadSettings(), loadCustomers(), loadItems(), loadPrices()]); }
+async function loadAll() { await Promise.all([loadSettings(), loadCustomers(), loadItems(), loadPrices(), loadTemplates()]); }
 
 /* =====================================================================
    BOOT + LOGIN
@@ -599,7 +618,8 @@ async function openInvoice(id, justCreated) {
     <div class="list">${inv.orders.map(o => `<button class="li" data-ord="${o.id}"><div class="main"><div class="t">${esc(o.order_no)}</div>
       <div class="s">Order date ${fmtDate(o.order_date)}</div></div><span class="muted">›</span></button>`).join('')}</div>
     <label class="card" style="display:flex;align-items:center;padding:12px 14px;font-weight:600">
-      <input type="checkbox" id="iOrdDates">${inv.invoice_lines.some(l => l.order_date) ? 'Show order date column on PDF' : 'Show order dates on PDF'}</label>` : ''}
+      <input type="checkbox" id="iOrdDates" ${tplSettings(activeTemplate()).colOrderDate ? 'checked' : ''}>${inv.invoice_lines.some(l => l.order_date) ? 'Show order date column on PDF' : 'Show order dates on PDF'}</label>` : ''}
+    <button class="btn block" id="iPreview" style="margin-bottom:10px">Print preview</button>
     <div class="btns" style="margin-bottom:10px">
       <button class="btn primary" id="iShare">Share PDF</button>
       <button class="btn" id="iDown">Download PDF</button>
@@ -609,6 +629,7 @@ async function openInvoice(id, justCreated) {
   $('#iBack').onclick = () => renderInvoices();
   const pdfOpts = () => ({ orderDates: !!($('#iOrdDates') && $('#iOrdDates').checked) });
   $('#iShare').onclick = () => sharePdf(inv, pdfOpts());
+  $('#iPreview').onclick = () => openInvoicePreview(inv);
   $('#iDown').onclick = () => { try { buildPdf(inv, pdfOpts()).save(pdfName(inv)); } catch (e) { fail(e); } };
   $$('[data-ord]').forEach(x => x.onclick = () => openOrderFromTab(Number(x.dataset.ord)));
   if ($('#iNew')) $('#iNew').onclick = () => { newBill('invoice'); go('new'); };
@@ -630,102 +651,296 @@ async function openInvoice(id, justCreated) {
    ===================================================================== */
 function pdfName(inv) { return inv.invoice_no.replace(/[^A-Za-z0-9_-]+/g, '_') + '.pdf'; }
 
-function buildPdf(inv, opts) {
-  opts = opts || {};
-  const s = S.settings;
+const TPL_DEFAULTS = {
+  paper: 'A4', textSize: 'normal', color: '#0f766e', title: 'INVOICE',
+  logo: null, logoPos: 'left',
+  showAddress: true, showPhone: true, showEmail: true, showGstin: true,
+  colSno: true, colOrderDate: false, colHsn: true, colUnit: true, colRate: true,
+  amountWords: true, showNotes: true, showBank: true, terms: '',
+  showSignature: true, signature: null, signLabel: 'Authorised Signatory',
+  footer: null, copyLabel: ''
+};
+function activeTemplate() { return S.templates.find(t => t.status === 'active') || null; }
+function tplSettings(t) { return { ...TPL_DEFAULTS, ...((t && t.settings) || {}) }; }
+function hexToRgb(h) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim());
+  if (!m) return [15, 118, 110];
+  const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function imgFmt(d) { return /^data:image\/jpe?g/i.test(d) ? 'JPEG' : 'PNG'; }
+function fitImage(doc, data, maxW, maxH) {
+  const p = doc.getImageProperties(data);
+  const r = Math.min(maxW / p.width, maxH / p.height);
+  return { w: p.width * r, h: p.height * r };
+}
+function pdfNotes(inv, T) {
   let notes = inv.notes;
   const lineDates = inv.invoice_lines.some(l => l.order_date);
-  const showDateCol = !!opts.orderDates && lineDates;
   if (inv.orders && inv.orders.length && /^Orders: /.test(notes || '')) {
-    const datesInNote = !!opts.orderDates && !lineDates;
+    const datesInNote = !!T.colOrderDate && !lineDates;
     notes = 'Orders: ' + inv.orders.map(o => datesInNote ? `${o.order_no} (${fmtDate(o.order_date)})` : o.order_no).join(', ');
   }
+  return notes;
+}
+function bizLinesOf(T) {
+  const s = S.settings;
+  return [T.showAddress && s.address, T.showAddress && [s.city, s.state, s.pincode].filter(Boolean).join(', '),
+    T.showPhone && s.phone ? 'Phone: ' + s.phone : '', T.showEmail && s.email ? 'Email: ' + s.email : '',
+    T.showGstin && s.gstin ? 'GSTIN: ' + s.gstin : ''].filter(Boolean);
+}
+
+/* opts: { orderDates?: bool, template?: settings object } */
+function buildPdf(inv, opts) {
+  opts = opts || {};
+  const T = { ...TPL_DEFAULTS, ...(opts.template || tplSettings(activeTemplate())) };
+  if (opts.orderDates !== undefined) T.colOrderDate = !!opts.orderDates;
+  if (T.paper === '80mm') return buildThermal(inv, T);
+  return buildPage(inv, T);
+}
+
+function buildPage(inv, T) {
+  const s = S.settings;
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const W = 210, M = 14, R = W - M;
-  const acc = [15, 118, 110];
+  const isA5 = T.paper === 'A5';
+  const doc = new jsPDF({ unit: 'mm', format: isA5 ? 'a5' : 'a4' });
+  const W = isA5 ? 148 : 210, H = isA5 ? 210 : 297, M = isA5 ? 10 : 14, R = W - M;
+  const k = (isA5 ? 0.8 : 1) * (T.textSize === 'large' ? 1.12 : 1);
+  const fs = n => n * k, lh = n => n * k * 0.46;
+  const acc = hexToRgb(T.color), ink = [20, 30, 40], grey = [100, 116, 130];
+  const top = isA5 ? 13 : 17;
+  const notes = pdfNotes(inv, T);
+  const biz = bizLinesOf(T);
+  let y;
 
-  // Business block (left)
-  doc.setTextColor(20, 30, 40);
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
-  doc.text(doc.splitTextToSize(s.business_name || '', 110), M, 18);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-  let y = 24;
-  const biz = [s.address, [s.city, s.state, s.pincode].filter(Boolean).join(', '),
-    s.phone ? 'Phone: ' + s.phone : '', s.email ? 'Email: ' + s.email : '', s.gstin ? 'GSTIN: ' + s.gstin : ''].filter(Boolean);
-  for (const t of biz) for (const ln of doc.splitTextToSize(t, 110)) { doc.text(ln, M, y); y += 4.4; }
+  if (T.copyLabel) {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(8)); doc.setTextColor(...grey);
+    doc.text(String(T.copyLabel).toUpperCase(), R, isA5 ? 6.5 : 8, { align: 'right' });
+  }
 
-  // Invoice block (right)
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...acc);
-  doc.text('INVOICE', R, 19, { align: 'right' });
-  doc.setTextColor(20, 30, 40); doc.setFontSize(10);
-  doc.text('Invoice No:', R - 78, 27); doc.setFont('helvetica', 'normal'); doc.text(inv.invoice_no, R, 27, { align: 'right' });
-  doc.setFont('helvetica', 'bold'); doc.text('Date:', R - 78, 32.5); doc.setFont('helvetica', 'normal');
-  doc.text(fmtDate(inv.invoice_date), R, 32.5, { align: 'right' });
+  if (T.logoPos === 'center') {
+    y = top - 6;
+    if (T.logo) {
+      const d = fitImage(doc, T.logo, isA5 ? 36 : 50, isA5 ? 16 : 22);
+      doc.addImage(T.logo, imgFmt(T.logo), W / 2 - d.w / 2, y, d.w, d.h); y += d.h + lh(16);
+    } else y += lh(16);
+    doc.setTextColor(...ink); doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(16));
+    for (const ln of doc.splitTextToSize(s.business_name || '', W - 2 * M)) { doc.text(ln, W / 2, y, { align: 'center' }); y += lh(16); }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(9.5)); y += 0.5;
+    for (const t of biz) for (const ln of doc.splitTextToSize(t, W - 2 * M)) { doc.text(ln, W / 2, y, { align: 'center' }); y += lh(9.5); }
+    y += 3 * k;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(18)); doc.setTextColor(...acc);
+    doc.text(T.title || 'INVOICE', W / 2, y + lh(18) * 0.6, { align: 'center' }); y += lh(18) + 3 * k;
+    doc.setFontSize(fs(10)); doc.setTextColor(...ink);
+    doc.setFont('helvetica', 'bold'); doc.text('Invoice No:', M, y);
+    let lw = doc.getTextWidth('Invoice No: '); doc.setFont('helvetica', 'normal'); doc.text(inv.invoice_no, M + lw, y);
+    doc.setFont('helvetica', 'normal'); const dv = fmtDate(inv.invoice_date); doc.text(dv, R, y, { align: 'right' });
+    doc.setFont('helvetica', 'bold'); doc.text('Date:', R - doc.getTextWidth(dv) - 2, y, { align: 'right' });
+    y += 3 * k;
+  } else {
+    let x0 = M, logoBottom = 0;
+    if (T.logo) {
+      const d = fitImage(doc, T.logo, isA5 ? 28 : 40, isA5 ? 16 : 22);
+      doc.addImage(T.logo, imgFmt(T.logo), M, top - 6, d.w, d.h);
+      x0 = M + d.w + 4; logoBottom = top - 6 + d.h;
+    }
+    const leftW = W * 0.56 - (x0 - M);
+    doc.setTextColor(...ink); doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(16));
+    const nl = doc.splitTextToSize(s.business_name || '', leftW);
+    y = top;
+    for (const ln of nl) { doc.text(ln, x0, y); y += lh(16); }
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(9.5)); y += 0.3;
+    for (const t of biz) for (const ln of doc.splitTextToSize(t, leftW)) { doc.text(ln, x0, y); y += lh(9.5); }
+    // right block
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(20)); doc.setTextColor(...acc);
+    const tl = doc.splitTextToSize(T.title || 'INVOICE', W * 0.38);
+    let ry = top + 1;
+    for (const ln of tl) { doc.text(ln, R, ry, { align: 'right' }); ry += lh(20); }
+    ry += 1 * k;
+    doc.setTextColor(...ink); doc.setFontSize(fs(10));
+    const dv = fmtDate(inv.invoice_date);
+    doc.setFont('helvetica', 'normal');
+    const vw = Math.max(doc.getTextWidth(inv.invoice_no), doc.getTextWidth(dv));
+    doc.setFont('helvetica', 'bold');
+    const lx = R - vw - doc.getTextWidth('Invoice No:') - 4;
+    doc.text('Invoice No:', lx, ry); doc.setFont('helvetica', 'normal'); doc.text(inv.invoice_no, R, ry, { align: 'right' });
+    ry += lh(10) + 1;
+    doc.setFont('helvetica', 'bold'); doc.text('Date:', lx, ry); doc.setFont('helvetica', 'normal'); doc.text(dv, R, ry, { align: 'right' });
+    y = Math.max(y, ry, logoBottom, top + 18 * k) + 2;
+  }
 
-  y = Math.max(y, 38) + 2;
-  doc.setDrawColor(...acc); doc.setLineWidth(0.6); doc.line(M, y, R, y); y += 7;
+  doc.setDrawColor(...acc); doc.setLineWidth(0.6); doc.line(M, y, R, y); y += 7 * k;
 
   // Bill to
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(100, 116, 130);
-  doc.text('BILL TO', M, y); y += 5;
-  doc.setTextColor(20, 30, 40); doc.setFontSize(11); doc.text(inv.customer_name, M, y); y += 5;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(9)); doc.setTextColor(...grey);
+  doc.text('BILL TO', M, y); y += lh(9) + 0.8;
+  doc.setTextColor(...ink); doc.setFontSize(fs(11));
+  for (const ln of doc.splitTextToSize(inv.customer_name, W * 0.6)) { doc.text(ln, M, y); y += lh(11); }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(9.5));
   const cust = [inv.customer_address, [inv.customer_city, inv.customer_state, inv.customer_pincode].filter(Boolean).join(', '),
     inv.customer_phone ? 'Phone: ' + inv.customer_phone : '', inv.customer_gstin ? 'GSTIN: ' + inv.customer_gstin : ''].filter(Boolean);
-  for (const t of cust) for (const ln of doc.splitTextToSize(t, 120)) { doc.text(ln, M, y); y += 4.4; }
+  for (const t of cust) for (const ln of doc.splitTextToSize(t, W * 0.6)) { doc.text(ln, M, y); y += lh(9.5); }
   y += 3;
 
-  // Lines table
-  const hasHsn = inv.invoice_lines.some(l => l.hsn_code);
-  const head = ['#', ...(showDateCol ? ['Order Date'] : []), 'Item', ...(hasHsn ? ['HSN'] : []), 'Qty', 'Rate (Rs.)', 'Amount (Rs.)'];
-  const body = inv.invoice_lines.map(l => [l.line_no, ...(showDateCol ? [fmtDate(l.order_date)] : []), l.item_name,
-    ...(hasHsn ? [l.hsn_code || ''] : []), qtyFmt(l.qty) + (l.unit ? ' ' + l.unit : ''), n2(l.rate), n2(l.amount)]);
-  const numCols = {}; const base = head.length - 3;
-  [base, base + 1, base + 2].forEach(c => numCols[c] = { halign: 'right' });
-  numCols[0] = { halign: 'center', cellWidth: 9 };
-  if (showDateCol) numCols[1] = { cellWidth: 26 };
+  // Table
+  const lines = inv.invoice_lines;
+  const cols = [];
+  if (T.colSno) cols.push({ h: '#', v: l => l.line_no, st: { halign: 'center', cellWidth: 8 * k + 1 } });
+  if (T.colOrderDate && lines.some(l => l.order_date)) cols.push({ h: 'Order Date', v: l => fmtDate(l.order_date), st: { cellWidth: 24 * k + 2 } });
+  cols.push({ h: 'Item', v: l => l.item_name, st: {} });
+  if (T.colHsn && lines.some(l => l.hsn_code)) cols.push({ h: 'HSN', v: l => l.hsn_code || '', st: {} });
+  cols.push({ h: 'Qty', v: l => qtyFmt(l.qty) + (T.colUnit && l.unit ? ' ' + l.unit : ''), st: { halign: 'right' }, r: true });
+  if (T.colRate) cols.push({ h: 'Rate (Rs.)', v: l => n2(l.rate), st: { halign: 'right' }, r: true });
+  cols.push({ h: 'Amount (Rs.)', v: l => n2(l.amount), st: { halign: 'right' }, r: true });
+  const columnStyles = {}; cols.forEach((c, i) => columnStyles[i] = c.st);
   doc.autoTable({
-    startY: y, head: [head], body, theme: 'grid', margin: { left: M, right: M },
-    styles: { fontSize: 9.5, cellPadding: 2.2, textColor: [20, 30, 40], lineColor: [220, 226, 232] },
+    startY: y, head: [cols.map(c => c.h)], body: lines.map(l => cols.map(c => c.v(l))),
+    theme: 'grid', margin: { left: M, right: M },
+    styles: { fontSize: fs(9.5), cellPadding: 2.2 * k, textColor: ink, lineColor: [220, 226, 232] },
     headStyles: { fillColor: acc, textColor: 255, fontStyle: 'bold' },
-    columnStyles: numCols,
-    didParseCell: d => { if (d.section === 'head' && d.column.index >= base) d.cell.styles.halign = 'right'; }
+    columnStyles,
+    didParseCell: d => { if (d.section === 'head' && cols[d.column.index].r) d.cell.styles.halign = 'right'; }
   });
-  y = doc.lastAutoTable.finalY + 7;
-  if (y > 250) { doc.addPage(); y = 20; }
+  y = doc.lastAutoTable.finalY + 7 * k;
+  const ensure = need => { if (y + need > H - 14) { doc.addPage(); y = M + 6; } };
 
-  // Total
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
-  doc.text('Total', R - 55, y); doc.text('Rs. ' + n2(inv.grand_total), R, y, { align: 'right' });
-  y += 6;
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-  for (const ln of doc.splitTextToSize(amountInWords(Number(inv.grand_total)), R - M)) { doc.text(ln, M, y); y += 4.4; }
-  y += 3;
-  if (notes) { doc.setFont('helvetica', 'bold'); doc.text('Notes:', M, y); doc.setFont('helvetica', 'normal');
-    for (const ln of doc.splitTextToSize(notes, R - M - 14)) { doc.text(ln, M + 14, y); y += 4.4; } y += 2; }
-  if (s.bank_details) { doc.setFont('helvetica', 'bold'); doc.text('Bank details', M, y); y += 4.6; doc.setFont('helvetica', 'normal');
-    for (const ln of doc.splitTextToSize(s.bank_details, 110)) { doc.text(ln, M, y); y += 4.4; } }
+  ensure(12);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(12)); doc.setTextColor(...ink);
+  doc.text('Total', R - 55 * k, y); doc.text('Rs. ' + n2(inv.grand_total), R, y, { align: 'right' });
+  y += 6 * k;
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(9.5));
+  if (T.amountWords) {
+    for (const ln of doc.splitTextToSize(amountInWords(Number(inv.grand_total)), R - M)) { ensure(5); doc.text(ln, M, y); y += lh(9.5); }
+    y += 3;
+  }
+  const block = (label, text, inline) => {
+    if (!text) return;
+    doc.setFontSize(fs(9.5));
+    if (inline) {
+      doc.setFont('helvetica', 'bold'); const lw = doc.getTextWidth(label + ' ');
+      const ls = doc.splitTextToSize(text, R - M - lw); ensure(lh(9.5) * ls.length);
+      doc.text(label, M, y); doc.setFont('helvetica', 'normal');
+      for (const ln of ls) { doc.text(ln, M + lw, y); y += lh(9.5); }
+    } else {
+      ensure(lh(9.5) * 2); doc.setFont('helvetica', 'bold'); doc.text(label, M, y); y += lh(9.5) + 0.3;
+      doc.setFont('helvetica', 'normal');
+      for (const ln of doc.splitTextToSize(text, R - M)) { ensure(5); doc.text(ln, M, y); y += lh(9.5); }
+    }
+    y += 2.5;
+  };
+  if (T.showNotes) block('Notes:', notes, true);
+  if (T.showBank) block('Bank details', s.bank_details);
+  if (T.terms) { doc.setFontSize(fs(8.5)); block('Terms & Conditions', T.terms); }
 
-  // Signature + footer
-  const sy = Math.max(y + 10, 255);
-  if (sy > 280) { doc.addPage(); }
-  const fy = sy > 280 ? 255 : sy;
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5);
-  doc.text('For ' + (s.business_name || ''), R, fy, { align: 'right' });
-  doc.setFont('helvetica', 'normal'); doc.text('Authorised Signatory', R, fy + 14, { align: 'right' });
-  if (s.footer_note) { doc.setFontSize(9); doc.setTextColor(100, 116, 130); doc.text(s.footer_note, W / 2, 290, { align: 'center' }); }
-
+  if (T.showSignature) {
+    let sigH = 0, sd = null;
+    if (T.signature) { sd = fitImage(doc, T.signature, isA5 ? 32 : 42, isA5 ? 12 : 16); sigH = sd.h; }
+    const blockH = 6 + Math.max(sigH, 9 * k) + 6;
+    let sy = Math.max(y + 6, H - (isA5 ? 16 : 20) - blockH);
+    if (sy + blockH > H - 10) { doc.addPage(); sy = M + 10; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(9.5)); doc.setTextColor(...ink);
+    doc.text('For ' + (s.business_name || ''), R, sy, { align: 'right' });
+    if (sd) doc.addImage(T.signature, imgFmt(T.signature), R - sd.w, sy + 2, sd.w, sd.h);
+    doc.setFont('helvetica', 'normal');
+    doc.text(T.signLabel || 'Authorised Signatory', R, sy + 2 + Math.max(sigH, 9 * k) + 4, { align: 'right' });
+  }
+  const footer = T.footer != null ? T.footer : s.footer_note;
+  if (footer) {
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(9)); doc.setTextColor(...grey);
+    doc.text(doc.splitTextToSize(footer, W - 2 * M)[0], W / 2, H - (isA5 ? 6 : 7), { align: 'center' });
+  }
+  const pages = doc.getNumberOfPages();
+  if (pages > 1) for (let p = 1; p <= pages; p++) {
+    doc.setPage(p); doc.setFont('helvetica', 'normal'); doc.setFontSize(fs(8)); doc.setTextColor(...grey);
+    doc.text(`Page ${p} of ${pages}`, R, H - (isA5 ? 6 : 7), { align: 'right' });
+  }
   if (inv.status === 'cancelled') {
-    const pages = doc.getNumberOfPages();
     for (let p = 1; p <= pages; p++) {
       doc.setPage(p);
       doc.setGState(new doc.GState({ opacity: 0.18 }));
-      doc.setTextColor(198, 40, 40); doc.setFont('helvetica', 'bold'); doc.setFontSize(80);
-      doc.text('CANCELLED', W / 2, 170, { align: 'center', angle: 30 });
+      doc.setTextColor(198, 40, 40); doc.setFont('helvetica', 'bold'); doc.setFontSize(isA5 ? 56 : 80);
+      doc.text('CANCELLED', W / 2, H * 0.57, { align: 'center', angle: 30 });
       doc.setGState(new doc.GState({ opacity: 1 }));
     }
   }
+  return doc;
+}
+
+/* 80 mm thermal roll: one long page, height fitted to the content */
+function buildThermal(inv, T) {
+  const { jsPDF } = window.jspdf;
+  const draw = doc => {
+    const s = S.settings;
+    const W = 80, M = 4, R = W - M, C = W / 2, CW = W - 2 * M;
+    const k = T.textSize === 'large' ? 1.12 : 1;
+    const fs = n => n * k, lh = n => n * k * 0.45;
+    const ink = [0, 0, 0];
+    let y = 5;
+    const center = (t, size, bold) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(fs(size));
+      for (const ln of doc.splitTextToSize(String(t), CW)) { y += lh(size); doc.text(ln, C, y, { align: 'center' }); }
+    };
+    const lr = (l, r, size, bold) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(fs(size));
+      y += lh(size); doc.text(String(l), M, y); doc.text(String(r), R, y, { align: 'right' });
+    };
+    const dash = () => {
+      y += 2; doc.setLineDashPattern([0.8, 0.8], 0); doc.setDrawColor(80); doc.setLineWidth(0.2);
+      doc.line(M, y, R, y); doc.setLineDashPattern([], 0); y += 0.8;
+    };
+    const left = (t, size, bold) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(fs(size));
+      for (const ln of doc.splitTextToSize(String(t), CW)) { y += lh(size); doc.text(ln, M, y); }
+    };
+    doc.setTextColor(...ink);
+    if (T.copyLabel) center(String(T.copyLabel).toUpperCase(), 7, true);
+    if (inv.status === 'cancelled') center('*** CANCELLED ***', 11, true);
+    if (T.logo) {
+      const d = fitImage(doc, T.logo, 44, 18); y += 1.5;
+      doc.addImage(T.logo, imgFmt(T.logo), C - d.w / 2, y, d.w, d.h); y += d.h;
+    }
+    center(s.business_name || '', 12, true);
+    for (const t of bizLinesOf(T)) center(t, 7.5);
+    dash();
+    center(T.title || 'INVOICE', 11, true);
+    lr('No: ' + inv.invoice_no, fmtDate(inv.invoice_date), 8);
+    y += 1;
+    left('To: ' + inv.customer_name, 8.5, true);
+    const cust = [inv.customer_address, [inv.customer_city, inv.customer_state, inv.customer_pincode].filter(Boolean).join(', '),
+      inv.customer_phone ? 'Ph: ' + inv.customer_phone : '', inv.customer_gstin ? 'GSTIN: ' + inv.customer_gstin : ''].filter(Boolean);
+    for (const t of cust) left(t, 7.5);
+    dash();
+    lr('Item', 'Amount', 8, true);
+    dash();
+    for (const l of inv.invoice_lines) {
+      left((T.colSno ? l.line_no + '. ' : '') + l.item_name + (T.colHsn && l.hsn_code ? ' (HSN ' + l.hsn_code + ')' : ''), 8.5, true);
+      const q = qtyFmt(l.qty) + (T.colUnit && l.unit ? ' ' + l.unit : '');
+      const mid = (T.colOrderDate && l.order_date ? fmtDate(l.order_date) + '  ' : '') + q + (T.colRate ? ' x ' + n2(l.rate) : '');
+      lr(mid, n2(l.amount), 8);
+      y += 0.8;
+    }
+    dash();
+    lr('TOTAL', 'Rs. ' + n2(inv.grand_total), 11, true);
+    if (T.amountWords) { y += 0.5; left(amountInWords(Number(inv.grand_total)), 7); }
+    const notes = pdfNotes(inv, T);
+    if (T.showNotes && notes) { y += 1; left('Notes: ' + notes, 7.5); }
+    if (T.showBank && s.bank_details) { y += 1; left('Bank: ' + s.bank_details, 7.5); }
+    if (T.terms) { y += 1; left(T.terms, 7); }
+    if (T.showSignature) {
+      y += 3; doc.setFont('helvetica', 'bold'); doc.setFontSize(fs(8)); y += lh(8);
+      doc.text('For ' + (s.business_name || ''), R, y, { align: 'right' });
+      if (T.signature) { const d = fitImage(doc, T.signature, 34, 12); doc.addImage(T.signature, imgFmt(T.signature), R - d.w, y + 1.5, d.w, d.h); y += d.h + 2; }
+      else y += 8;
+      doc.setFont('helvetica', 'normal'); y += lh(8);
+      doc.text(T.signLabel || 'Authorised Signatory', R, y, { align: 'right' });
+    }
+    const footer = T.footer != null ? T.footer : s.footer_note;
+    if (footer) { dash(); center(footer, 7.5); }
+    return y + 6;
+  };
+  const probe = new jsPDF({ unit: 'mm', format: [80, 3000] });
+  const h = Math.max(draw(probe), 60);
+  const doc = new jsPDF({ unit: 'mm', format: [80, h] });
+  draw(doc);
   return doc;
 }
 
@@ -983,6 +1198,333 @@ async function openOrder(id) {
     S.tab = 'invoices'; $$('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'invoices'));
     openInvoice(o.invoice_id);
   };
+}
+
+/* =====================================================================
+   PDF PREVIEW (pdf.js renders the real PDF as page images)
+   ===================================================================== */
+let pdfjsReady = null;
+function loadPdfJs() {
+  if (!pdfjsReady) pdfjsReady = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+    sc.onload = () => {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+      res(window.pdfjsLib);
+    };
+    sc.onerror = () => { pdfjsReady = null; rej(new Error('Could not load the preview. Check your internet connection.')); };
+    document.head.appendChild(sc);
+  });
+  return pdfjsReady;
+}
+let previewToken = 0;
+async function renderPdfInto(box, doc) {
+  const token = ++previewToken;
+  try {
+    const lib = await loadPdfJs();
+    const pdf = await lib.getDocument({ data: new Uint8Array(doc.output('arraybuffer')) }).promise;
+    const width = Math.max(box.clientWidth - 2, 200);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const wrap = document.createElement('div');
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: (width / vp1.width) * dpr });
+      const c = document.createElement('canvas');
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height); c.className = 'pv-page';
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      wrap.appendChild(c);
+    }
+    if (token !== previewToken) return;
+    box.innerHTML = ''; box.appendChild(wrap);
+  } catch (e) {
+    if (token === previewToken) box.innerHTML = `<div class="banner err" style="margin:10px">${esc(errText(e))}</div>`;
+  }
+}
+
+/* Invoice preview with template choice */
+function openInvoicePreview(inv) {
+  const tpls = S.templates.length ? S.templates : [];
+  const act = activeTemplate();
+  let tplId = act ? act.id : null;
+  const fromOrders = inv.invoice_lines.some(l => l.order_date) || (inv.orders && inv.orders.length);
+  let orderDates = !!($('#iOrdDates') && $('#iOrdDates').checked);
+  openModal('Print preview', `
+    ${tpls.length > 1 ? `<label class="f">Template<select id="pvTpl">${tpls.map(t =>
+      `<option value="${t.id}" ${t.id === tplId ? 'selected' : ''}>${esc(t.name)}${t.status === 'active' ? ' (active)' : ''} — ${esc(tplSettings(t).paper)}</option>`).join('')}</select></label>` : ''}
+    ${fromOrders ? `<label class="card" style="display:flex;align-items:center;padding:12px 14px;font-weight:600">
+      <input type="checkbox" id="pvOD" ${orderDates ? 'checked' : ''}>Show order dates</label>` : ''}
+    <div class="pv-box" id="pvBox"><div class="spin">Preparing preview…</div></div>
+    <div class="btns" style="margin-top:12px"><button class="btn primary" id="pvShare">Share PDF</button><button class="btn" id="pvDown">Download</button></div>`, m => {
+    const opts = () => {
+      const t = S.templates.find(x => x.id === tplId);
+      return { orderDates, template: t ? tplSettings(t) : undefined };
+    };
+    const draw = () => { try { renderPdfInto($('#pvBox', m), buildPdf(inv, opts())); } catch (e) { fail(e); } };
+    if ($('#pvTpl', m)) $('#pvTpl', m).onchange = e => { tplId = Number(e.target.value); draw(); };
+    if ($('#pvOD', m)) $('#pvOD', m).onchange = e => { orderDates = e.target.checked; draw(); };
+    $('#pvShare', m).onclick = () => sharePdf(inv, opts());
+    $('#pvDown', m).onclick = () => { try { buildPdf(inv, opts()).save(pdfName(inv)); } catch (e) { fail(e); } };
+    requestAnimationFrame(draw);
+  });
+}
+
+/* =====================================================================
+   INVOICE TEMPLATES (admin)
+   ===================================================================== */
+async function loadTemplates() {
+  try {
+    const { data, error } = await sb.from('print_templates').select('*').order('status').order('updated_at', { ascending: false });
+    if (error) throw error;
+    S.templates = data; S.templatesReady = true;
+  } catch (e) { S.templates = []; S.templatesReady = false; }
+}
+
+function sampleInvoice() {
+  const s = S.settings, d = todayStr();
+  const prev = new Date(); prev.setDate(prev.getDate() - 1);
+  const d2 = prev.getFullYear() + '-' + String(prev.getMonth() + 1).padStart(2, '0') + '-' + String(prev.getDate()).padStart(2, '0');
+  return {
+    invoice_no: exampleNumber({ invoice_prefix: s.invoice_prefix, invoice_format: s.invoice_format, seq_padding: s.seq_padding,
+      reset_period: s.reset_period, fy_start_month: s.fy_start_month }, 25),
+    invoice_date: d, status: 'active', customer_name: 'Sample Customer Pvt Ltd',
+    customer_address: '14, Harbour Road', customer_city: 'Kochi', customer_state: 'Kerala', customer_pincode: '682001',
+    customer_phone: '9876543210', customer_gstin: '32ABCDE1234F1Z5',
+    grand_total: 7375, notes: 'Orders: ORD/0041, ORD/0042',
+    orders: [{ order_no: 'ORD/0041', order_date: d2 }, { order_no: 'ORD/0042', order_date: d }],
+    invoice_lines: [
+      { line_no: 1, item_name: 'Ice Block 50kg', unit: 'Block', hsn_code: '2201', qty: 40, rate: 120, amount: 4800, order_date: d2 },
+      { line_no: 2, item_name: 'Crushed Ice 25kg', unit: 'Bag', hsn_code: '2201', qty: 25, rate: 75, amount: 1875, order_date: d2 },
+      { line_no: 3, item_name: 'Ice Block 50kg', unit: 'Block', hsn_code: '2201', qty: 5, rate: 140, amount: 700, order_date: d }
+    ]
+  };
+}
+
+function renderTemplates() {
+  if (!isAdmin()) return renderSettings();
+  $('#savebarSlot').innerHTML = ''; $('#view').className = ''; window.scrollTo(0, 0);
+  $('#view').innerHTML = `
+    <button class="btn sm" id="tBack" style="margin-bottom:12px">‹ Settings</button>
+    <h2>Invoice templates</h2>
+    <div id="tList"><div class="spin">Loading…</div></div>`;
+  $('#tBack').onclick = () => renderSettings();
+  loadTemplates().then(() => {
+    const box = $('#tList'); if (!box) return;
+    if (!S.templatesReady) {
+      box.innerHTML = '<div class="banner err">Templates are not set up yet. Run <b>05_print_templates.sql</b> in Supabase.</div>'; return;
+    }
+    const list = [...S.templates].sort((a, b) => (a.status === 'active' ? -1 : b.status === 'active' ? 1 : 0) || String(b.updated_at).localeCompare(a.updated_at));
+    box.innerHTML = `
+      <p class="small muted" style="margin:-4px 2px 10px">The <b>active</b> template is used for every PDF. Drafts are kept so you can switch back any time.</p>
+      <div class="list">${list.map(t => {
+        const ts = tplSettings(t);
+        return `<button class="li" data-id="${t.id}"><div class="main">
+          <div class="t">${esc(t.name)} ${t.status === 'active' ? '<span class="tag">Active</span>' : '<span class="tag grey">Draft</span>'}</div>
+          <div class="s">${esc(ts.paper)} · ${esc(ts.title)} · updated ${fmtDate(String(t.updated_at).slice(0, 10))}</div></div>
+          <span class="muted">›</span></button>`;
+      }).join('')}</div>
+      <button class="btn primary block" id="tNew">+ New template (copy of active)</button>`;
+    $$('#tList .li').forEach(li => li.onclick = () => openTemplate(Number(li.dataset.id)));
+    $('#tNew').onclick = () => copyTemplate(activeTemplate(), 'New template');
+  });
+}
+
+async function copyTemplate(src, name) {
+  try {
+    const { data, error } = await sb.from('print_templates')
+      .insert({ name: name || ((src ? src.name : 'Template') + ' (copy)'), status: 'draft', settings: src ? src.settings : {} })
+      .select().single();
+    if (error) throw error;
+    await loadTemplates(); toast('Draft created'); openTemplate(data.id);
+  } catch (e) { fail(e); }
+}
+
+const TITLES = ['INVOICE', 'TAX INVOICE', 'BILL', 'CASH BILL', 'DELIVERY CHALLAN', 'ESTIMATE'];
+const COLORS = ['#0f766e', '#1d4ed8', '#7c3aed', '#be123c', '#c2410c', '#15803d', '#334155', '#000000'];
+
+function openTemplate(id, keepDirty) {
+  const t = S.templates.find(x => x.id === id);
+  if (!t) return renderTemplates();
+  const locked = t.status === 'active';
+  const E = { id: t.id, name: t.name, st: tplSettings(t), dirty: !!keepDirty, sample: 'sample' };
+  $('#savebarSlot').innerHTML = ''; window.scrollTo(0, 0);
+  const sw = (k, label) => `<label class="tg"><input type="checkbox" data-b="${k}" ${E.st[k] ? 'checked' : ''} ${locked ? 'disabled' : ''}><span>${label}</span></label>`;
+  const dis = locked ? 'disabled' : '';
+  const customTitle = !TITLES.includes(E.st.title);
+  $('#view').className = locked ? '' : 'has-savebar';
+  $('#view').innerHTML = `
+    <button class="btn sm" id="eBack" style="margin-bottom:12px">‹ Templates</button>
+    ${locked ? `<div class="banner ok">This is the <b>active</b> template. To change it, make a copy, edit the draft and then make it active.</div>` : ''}
+    <div class="pv-sticky">
+      <div class="pv-bar"><span class="small muted">Preview</span>
+        <div class="seg mini"><button data-sm="sample" class="on">Sample</button><button data-sm="latest">Latest invoice</button></div>
+        <button class="btn sm" id="eZoom">Full screen</button></div>
+      <div class="pv-box small-box" id="ePv"><div class="spin">Preparing preview…</div></div>
+    </div>
+
+    <div class="card"><label class="f" style="margin-bottom:0">Template name<input id="eName" value="${esc(E.name)}" ${dis}></label></div>
+
+    <h3 class="sec">Page</h3>
+    <div class="card">
+      <label class="f">Paper size<select data-v="paper" ${dis}>
+        ${[['A4', 'A4 (full page)'], ['A5', 'A5 (half page)'], ['80mm', '80 mm thermal receipt']].map(([v, l]) => `<option value="${v}" ${E.st.paper === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f" style="margin-bottom:0">Text size<select data-v="textSize" ${dis}>
+        <option value="normal" ${E.st.textSize === 'normal' ? 'selected' : ''}>Normal</option>
+        <option value="large" ${E.st.textSize === 'large' ? 'selected' : ''}>Large</option></select></label>
+    </div>
+
+    <h3 class="sec">Header</h3>
+    <div class="card">
+      <div class="f">Logo (optional)
+        <div class="imgrow">${E.st.logo ? `<img src="${E.st.logo}" class="thumb" alt="">` : '<span class="muted small">No logo</span>'}
+          ${locked ? '' : `<label class="btn sm">${E.st.logo ? 'Change' : 'Upload'}<input type="file" accept="image/*" id="eLogo" hidden></label>
+          ${E.st.logo ? '<button class="btn sm danger" id="eLogoX">Remove</button>' : ''}`}</div></div>
+      <label class="f">Layout<select data-v="logoPos" ${dis}>
+        <option value="left" ${E.st.logoPos === 'left' ? 'selected' : ''}>Business on the left, title on the right</option>
+        <option value="center" ${E.st.logoPos === 'center' ? 'selected' : ''}>Everything centred</option></select></label>
+      ${sw('showAddress', 'Address')}${sw('showPhone', 'Phone')}${sw('showEmail', 'Email')}${sw('showGstin', 'GSTIN')}
+      <p class="small muted" style="margin:8px 0 0">Business name and details come from Settings → Business details.</p>
+    </div>
+
+    <h3 class="sec">Title &amp; colour</h3>
+    <div class="card">
+      <label class="f">Title<select id="eTitleSel" ${dis}>${TITLES.map(x => `<option ${E.st.title === x ? 'selected' : ''}>${x}</option>`).join('')}
+        <option value="__custom" ${customTitle ? 'selected' : ''}>Custom…</option></select></label>
+      <label class="f ${customTitle ? '' : 'hidden'}" id="eTitleWrap">Custom title<input id="eTitle" value="${esc(customTitle ? E.st.title : '')}" ${dis}></label>
+      <div class="f" style="margin-bottom:0">Colour <span class="small">(A4 / A5)</span>
+        <div class="swatches">${COLORS.map(c => `<button class="sw ${E.st.color.toLowerCase() === c ? 'on' : ''}" data-c="${c}" style="background:${c}" ${dis} aria-label="${c}"></button>`).join('')}
+          <input type="color" id="eColor" value="${esc(E.st.color)}" ${dis}></div></div>
+    </div>
+
+    <h3 class="sec">Columns</h3>
+    <div class="card">
+      ${sw('colSno', '# (line number)')}${sw('colOrderDate', 'Order date (default for invoices from orders)')}${sw('colHsn', 'HSN code')}${sw('colUnit', 'Unit after quantity')}${sw('colRate', 'Rate')}
+      <p class="small muted" style="margin:8px 0 0">Item, Qty and Amount always show.</p>
+    </div>
+
+    <h3 class="sec">Totals &amp; bottom section</h3>
+    <div class="card">
+      ${sw('amountWords', 'Amount in words')}${sw('showNotes', 'Notes / order numbers')}${sw('showBank', 'Bank details')}
+      <label class="f" style="margin-top:10px">Terms &amp; conditions (optional)<textarea id="eTerms" ${dis} placeholder="e.g. Goods once sold will not be taken back.">${esc(E.st.terms)}</textarea></label>
+      <label class="f">Footer text<input id="eFooter" value="${esc(E.st.footer != null ? E.st.footer : (S.settings.footer_note || ''))}" ${dis}></label>
+      <label class="f" style="margin-bottom:0">Copy label<select data-v="copyLabel" ${dis}>
+        ${[['', 'None'], ['ORIGINAL', 'ORIGINAL'], ['DUPLICATE', 'DUPLICATE'], ['ORIGINAL FOR RECIPIENT', 'ORIGINAL FOR RECIPIENT']].map(([v, l]) => `<option value="${v}" ${E.st.copyLabel === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>
+
+    <h3 class="sec">Signature</h3>
+    <div class="card">
+      ${sw('showSignature', 'Show signature block')}
+      <div class="f" style="margin-top:10px">Signature image (optional)
+        <div class="imgrow">${E.st.signature ? `<img src="${E.st.signature}" class="thumb" alt="">` : '<span class="muted small">No image</span>'}
+          ${locked ? '' : `<label class="btn sm">${E.st.signature ? 'Change' : 'Upload'}<input type="file" accept="image/*" id="eSig" hidden></label>
+          ${E.st.signature ? '<button class="btn sm danger" id="eSigX">Remove</button>' : ''}`}</div></div>
+      <label class="f" style="margin-bottom:0">Signature label<input id="eSignLabel" value="${esc(E.st.signLabel)}" ${dis}></label>
+    </div>
+
+    ${locked
+      ? `<button class="btn primary block" id="eCopy" style="margin-bottom:10px">Make a copy to edit</button>`
+      : `<div class="btns" style="margin-bottom:10px"><button class="btn" id="eDup">Duplicate</button><button class="btn danger" id="eDel">Delete draft</button></div>`}`;
+
+  if (!locked) $('#savebarSlot').innerHTML = `<div class="savebar"><div class="tot"><span class="muted small" id="eState">${E.dirty ? 'Unsaved changes' : 'Saved'}</span></div>
+    <button class="btn" id="eSave">Save draft</button><button class="btn primary" id="eAct" style="min-width:0">Make active</button></div>`;
+
+  // preview
+  let latest = null, timer;
+  const previewInv = () => E.sample === 'latest' && latest ? latest : sampleInvoice();
+  const redraw = () => { clearTimeout(timer); timer = setTimeout(() => {
+    try { renderPdfInto($('#ePv'), buildPdf(previewInv(), { template: E.st })); } catch (e) { fail(e); }
+  }, 350); };
+  const mark = () => { E.dirty = true; if ($('#eState')) $('#eState').textContent = 'Unsaved changes'; redraw(); };
+  $$('[data-sm]').forEach(b => b.onclick = async () => {
+    $$('[data-sm]').forEach(x => x.classList.toggle('on', x === b)); E.sample = b.dataset.sm;
+    if (E.sample === 'latest' && !latest) {
+      const { data } = await sb.from('invoices').select('*, invoice_lines(*)').order('id', { ascending: false }).limit(1);
+      if (data && data[0]) {
+        latest = data[0]; latest.invoice_lines.sort((a, b2) => a.line_no - b2.line_no);
+        const { data: os } = await sb.from('orders').select('id,order_no,order_date').eq('invoice_id', latest.id).order('order_date');
+        latest.orders = os || [];
+      } else toast('No invoices yet — showing the sample');
+    }
+    redraw();
+  });
+  $('#eZoom').onclick = () => {
+    openModal('Preview', '<div class="pv-box" id="zPv"><div class="spin">Preparing…</div></div>', m =>
+      requestAnimationFrame(() => renderPdfInto($('#zPv', m), buildPdf(previewInv(), { template: E.st }))));
+  };
+  redraw();
+
+  $('#eBack').onclick = () => { if (E.dirty && !confirm('You have unsaved changes. Leave without saving?')) return; renderTemplates(); };
+  if (locked) { $('#eCopy').onclick = () => copyTemplate(t, t.name + ' (copy)'); return; }
+
+  // bindings
+  $('#eName').oninput = e => { E.name = e.target.value; E.dirty = true; $('#eState').textContent = 'Unsaved changes'; };
+  $$('[data-v]').forEach(el => el.onchange = () => { E.st[el.dataset.v] = el.value; mark(); });
+  $$('[data-b]').forEach(el => el.onchange = () => { E.st[el.dataset.b] = el.checked; mark(); });
+  $('#eTitleSel').onchange = e => {
+    const custom = e.target.value === '__custom';
+    $('#eTitleWrap').classList.toggle('hidden', !custom);
+    E.st.title = custom ? ($('#eTitle').value.trim() || 'INVOICE') : e.target.value; mark();
+  };
+  $('#eTitle').oninput = e => { E.st.title = e.target.value.trim() || 'INVOICE'; mark(); };
+  const setColor = c => { E.st.color = c; $('#eColor').value = c; $$('.sw').forEach(x => x.classList.toggle('on', x.dataset.c === c.toLowerCase())); mark(); };
+  $$('.sw').forEach(b => b.onclick = () => setColor(b.dataset.c));
+  $('#eColor').oninput = e => setColor(e.target.value.toLowerCase());
+  $('#eTerms').oninput = e => { E.st.terms = e.target.value; mark(); };
+  $('#eFooter').oninput = e => { E.st.footer = e.target.value; mark(); };
+  $('#eSignLabel').oninput = e => { E.st.signLabel = e.target.value; mark(); };
+  const imgInput = (id, key, maxW, maxH) => { const el = $('#' + id); if (el) el.onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { E.st[key] = await resizeImage(f, maxW, maxH); E.dirty = true; rerender(); } catch (err) { fail(err); }
+  }; };
+  const rerender = () => { t.settings = { ...E.st }; t.name = E.name; openTemplate(t.id, true); };
+  imgInput('eLogo', 'logo', 600, 300); imgInput('eSig', 'signature', 500, 200);
+  if ($('#eLogoX')) $('#eLogoX').onclick = () => { E.st.logo = null; E.dirty = true; rerender(); };
+  if ($('#eSigX')) $('#eSigX').onclick = () => { E.st.signature = null; E.dirty = true; rerender(); };
+
+  const save = async () => {
+    if (!E.name.trim()) { toast('Give the template a name', true); return false; }
+    const { error } = await sb.from('print_templates').update({ name: E.name.trim(), settings: E.st }).eq('id', E.id);
+    if (error) { fail(error); return false; }
+    E.dirty = false; await loadTemplates();
+    const fresh = S.templates.find(x => x.id === E.id); if (fresh) { t.settings = fresh.settings; t.name = fresh.name; }
+    if ($('#eState')) $('#eState').textContent = 'Saved';
+    return true;
+  };
+  $('#eSave').onclick = async () => { $('#eSave').disabled = true; if (await save()) toast('Draft saved'); if ($('#eSave')) $('#eSave').disabled = false; };
+  $('#eAct').onclick = async () => {
+    if (!confirm(`Make "${E.name}" the active template?\nAll invoices will print with it. The current active template is kept as a draft.`)) return;
+    if (!(await save())) return;
+    const { error } = await sb.rpc('activate_template', { p_template_id: E.id });
+    if (error) return fail(error);
+    await loadTemplates(); toast('Template is now active'); renderTemplates();
+  };
+  $('#eDup').onclick = async () => { if (E.dirty && !(await save())) return; copyTemplate(S.templates.find(x => x.id === E.id), E.name + ' (copy)'); };
+  $('#eDel').onclick = async () => {
+    if (!confirm(`Delete the draft "${E.name}"? This cannot be undone.`)) return;
+    const { error } = await sb.from('print_templates').delete().eq('id', E.id);
+    if (error) return fail(error);
+    await loadTemplates(); toast('Draft deleted'); renderTemplates();
+  };
+}
+
+function resizeImage(file, maxW, maxH) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, maxW / img.width, maxH / img.height);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * r)); c.height = Math.max(1, Math.round(img.height * r));
+      const ctx = c.getContext('2d');
+      const jpg = /jpe?g/i.test(file.type);
+      if (jpg) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      res(jpg ? c.toDataURL('image/jpeg', 0.88) : c.toDataURL('image/png'));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not read that image')); };
+    img.src = url;
+  });
 }
 
 /* =====================================================================
@@ -1274,6 +1816,13 @@ function renderSettings() {
       <button class="btn primary block" id="nSave">Save numbering</button>
     </div>
 
+    <h2>Invoice print</h2>
+    <div class="card">
+      <div class="kv"><span>Active template</span><span><b>${esc(activeTemplate() ? activeTemplate().name : 'Standard')}</b></span></div>
+      <div class="small muted" style="margin:4px 0 12px">Paper, logo, title, colour, columns, terms and signature.</div>
+      <button class="btn block" id="tplOpen">Invoice templates</button>
+    </div>
+
     <h2>Date format</h2>
     <div class="card">
       <label class="f">Show dates as<select id="dFmt">${DATE_FORMATS.map(f =>
@@ -1333,6 +1882,7 @@ function renderSettings() {
     } catch (e) { fail(e); }
   };
 
+  $('#tplOpen').onclick = () => renderTemplates();
   // date format
   $('#dSave').onclick = async () => {
     const v = $('#dFmt').value;

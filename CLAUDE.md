@@ -18,7 +18,9 @@ There is no server code, build step or package.json.
 ```
 index.html          entire app: HTML + CSS + vanilla JS (no framework)
 icon.png            180×180 apple-touch-icon
-supabase/NN_*.sql   database scripts, run in numeric order in the Supabase SQL Editor
+supabase/NN_*.sql   database scripts, run in numeric order in the Supabase SQL Editor:
+                      01_setup, 02_orders, 03_date_format, 04_order_date_lines, 05_print_templates
+                      (all applied in production; the next change is 06_*)
 README.md           user-facing overview
 DEPLOYMENT.md       setup / deploy / maintenance runbook
 ```
@@ -41,7 +43,8 @@ DEPLOYMENT.md       setup / deploy / maintenance runbook
    Internal helpers (prefix `_`) get no grants at all.
 4. Tell the user to **run the SQL before uploading the new `index.html`**.
 5. Keep `index.html` a **single self-contained file**. Libraries only from jsDelivr, pinned:
-   `@supabase/supabase-js@2`, `jspdf@2.5.2`, `jspdf-autotable@3.8.4`.
+   `@supabase/supabase-js@2`, `jspdf@2.5.2`, `jspdf-autotable@3.8.4`, plus `pdfjs-dist@3.11.174`
+   (UMD build; it is loaded lazily by `loadPdfJs()` only for previews).
 
 ## Database overview
 
@@ -55,6 +58,7 @@ Tables (all RLS-enabled):
 | `customer_prices` | PK `(customer_id, item_id)`, `price`. |
 | `orders`, `order_lines` | `status`: `pending` / `invoiced` / `cancelled`. `invoice_id`/`invoice_no` are set when invoiced. Lines store the rate at order time (for display only). |
 | `invoices`, `invoice_lines` | Customer and item details are copied at billing time. `status`: `active` / `cancelled`. `invoice_no` is stored on the header and on every line. Lines converted from orders carry `order_id`, `order_no`, `order_date`. Tax columns are kept at 0 (GST not enabled yet). |
+| `print_templates` | `name`, `status` (`draft`/`active`), `settings` jsonb (see `TPL_DEFAULTS` in `index.html`; logo and signature are stored as resized data URLs). Partial unique index: only one `active`. Trigger `_print_templates_guard` blocks editing or deleting the active row and direct status changes. Admin writes directly (RLS). |
 | `invoice_counters` | `period_key` → `last_no`. Keys: `FY2026-27` / `2026-12` / `ALL` for invoices, `ORDER-FY2026-27` for orders. No client access. |
 
 Access helpers: `is_active_user()` and `is_admin()` (security definer, used in policies).
@@ -70,6 +74,7 @@ RPCs used by the app:
 | `create_order(...)` → `{id, order_no, total}` | active user | |
 | `update_order(p_order_id, ...)` | admin or creator | Pending only; lines are replaced. |
 | `cancel_order(p_order_id, p_reason)` | admin or creator | Pending only. |
+| `activate_template(p_template_id)` | admin | Makes a template active; the previous active becomes a draft (uses the `app.activating` GUC to pass the guard trigger). |
 | `convert_orders_to_invoice(p_order_ids bigint[], p_invoice_date)` | active user | All orders must be pending and for the **same customer**. Locks the rows. Each order line becomes one invoice line (sorted by order date), stamped with the order no/date. Calls `create_invoice` internally. |
 
 Errors are raised with `raise exception '<human message>'`. The app shows `error.message` directly, so keep the messages user-friendly.
@@ -80,7 +85,8 @@ Plain functions that render into `#view`, with global state in `S`. Main section
 `CONFIG` → helpers (`esc`, `money`, `fmtDate`, `dateField`, `toast`, `fetchAll`, `load*`) →
 boot/login → shell and tabs (`new`, `orders`, `invoices`, `masters` [admin], `settings`) →
 New order/invoice (`renderBill`, `saveBill`) → Invoices (`renderInvoices`, `openInvoice`) →
-PDF (`buildPdf`, `sharePdf`, `amountInWords`) → Orders (`renderOrders`, `drawPending`,
+PDF (`TPL_DEFAULTS`, `buildPdf` → `buildPage` for A4/A5 or `buildThermal` for 80 mm, `sharePdf`, `amountInWords`) →
+Preview and templates (`loadPdfJs`, `renderPdfInto`, `openInvoicePreview`, `renderTemplates`, `openTemplate`, `resizeImage`) → Orders (`renderOrders`, `drawPending`,
 `openConvert`, `openOrder`) → Masters (customers, items, prices, CSV import) → Settings → modal.
 
 Conventions and gotchas:
@@ -96,7 +102,12 @@ Conventions and gotchas:
 - **PostgREST `or()` filters:** strip `, ( ) * % \ "` from search terms (see `loadInvoiceList`).
 - New quantity lines default to `'1'`.
 - Inputs use `font-size:16px` so iOS doesn't zoom on focus. Respect `env(safe-area-inset-*)`.
-- Invoice PDF toggle "Show order date column" is **off by default** and is not remembered.
+- Invoice PDF toggle "Show order date column" starts from the active template's `colOrderDate` (off by default) and is not remembered.
+- **Templates:** `buildPdf(inv, { template, orderDates })`. With no template it uses the active one, merged over
+  `TPL_DEFAULTS`, so a new setting needs a default there and nothing in SQL. The 80 mm layout is drawn twice:
+  first on a tall probe page to measure the height, then on a page of exactly that height.
+- If `print_templates` doesn't exist (script 05 not run), `loadTemplates()` falls back to defaults. Keep that working.
+- Preview renders the **real PDF** with pdf.js into canvases, so the preview always matches the output.
 
 ## Testing changes
 
@@ -109,6 +120,7 @@ There is no test suite. Before handing over a change:
    mocked by routing `https://<ref>.supabase.co/**`. Click through login → order → convert →
    invoice → PDF download, and check there are no `pageerror`s.
 3. Render a generated PDF to an image and check the layout (columns, totals, no overlapping text).
+   For template changes, check all four layouts: A4 left, A4 centred, A5, and 80 mm.
 
 ## Roadmap / known next steps
 

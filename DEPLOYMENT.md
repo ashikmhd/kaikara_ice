@@ -36,6 +36,7 @@ Open **SQL Editor → New query**. Paste one file, click **Run**, and repeat for
 | 2 | `supabase/02_orders.sql` | Orders, order numbering, convert to invoice, cancel returns orders to Pending |
 | 3 | `supabase/03_date_format.sql` | Date format setting |
 | 4 | `supabase/04_order_date_lines.sql` | Order number and date on each invoice line |
+| 5 | `supabase/05_print_templates.sql` | Invoice print templates (drafts + one active), creates "Standard A4" |
 
 All scripts are safe to run again and do not delete data.
 
@@ -105,7 +106,9 @@ The Pages status and any build errors are shown under the repository's **Actions
 3. Tap **Share → Add to Home Screen → Add**.
 4. Open it from the Home Screen icon. It runs full screen and stays logged in.
 
-**First run (admin):** Settings → Business details → Masters (customers, items, prices) → make a test order and convert it.
+**First run (admin):** Settings → Business details → Settings → Invoice templates (logo, title, paper) → Masters (customers, items, prices) → make a test order and convert it.
+
+**Thermal printer (80 mm):** make a template with paper "80 mm thermal receipt" and make it active. Share the PDF to the printer's app (most Bluetooth thermal printers have an iPhone app that prints PDFs) or use AirPrint if the printer supports it.
 
 ---
 
@@ -183,6 +186,9 @@ The Supabase **Free plan does not include automatic daily backups**. Export the 
 | "Your account is disabled" | An admin re-enables it in Settings → Users, or set `active = true` in `profiles`. |
 | Orders tab shows an error | `02_orders.sql` has not been run. |
 | Saving the date format fails | `03_date_format.sql` has not been run. |
+| "Templates are not set up yet" | `05_print_templates.sql` has not been run. PDFs still work using the standard layout. |
+| "The active template cannot be edited" | This is by design. Open it → **Make a copy to edit** → change the draft → **Make active**. |
+| Print preview stays on "Preparing…" | The preview library loads from the internet the first time. Check the connection and reopen. |
 | "No price set for … for: …" | Add that item's price for the customer in Masters → Prices. |
 | Invoice/order number repeats error | The format restarts monthly but has no `{MM}`. Fix the format in Settings. |
 | App shows the old version | Close the app fully, reopen it, or refresh once in Safari. |
