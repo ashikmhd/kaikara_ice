@@ -25,6 +25,14 @@ and is hosted for free on GitHub Pages. Nothing goes through the App Store.
 - PDF switch **"Show order date column"** (off by default).
 - Admins can cancel an invoice (reason required). Orders billed in it go back to Pending.
 
+**Invoice print templates (admin)**
+- Settings → **Invoice templates**: design the printed invoice with a **live preview**.
+- Paper: **A4**, **A5**, or **80 mm thermal receipt**. Normal or large text.
+- Optional **logo** and **signature** image, left or centred header, title (INVOICE by default, or TAX INVOICE / BILL / custom), colour.
+- Column switches (#, order date, HSN, unit, rate), amount in words, notes, bank details, terms & conditions, footer, copy label (ORIGINAL / DUPLICATE).
+- **Drafts:** one template is *Active* (used for every PDF). Edits are made on a draft copy, and **Make active** switches over. The previous template is kept, so you can switch back any time.
+- **Print preview** on every invoice, with a choice of template.
+
 **Masters (admin)**
 - Customers, items, and a price list per customer.
 - Copy prices from another customer.
@@ -50,6 +58,7 @@ and is hosted for free on GitHub Pages. Nothing goes through the App Store.
 | Edit / cancel pending orders | any | own only |
 | Cancel invoices | ✓ | – |
 | Customers, items, prices | ✓ | – |
+| Invoice templates | ✓ | – (uses the active one) |
 | Settings and users | ✓ | own password only |
 
 ---
@@ -62,7 +71,7 @@ and is hosted for free on GitHub Pages. Nothing goes through the App Store.
 | `icon.png` | Home Screen icon (180 × 180) |
 | Supabase | Postgres database, login, and Row Level Security |
 | GitHub Pages | Free hosting for `index.html` and `icon.png` |
-| Libraries (CDN) | `@supabase/supabase-js@2`, `jspdf@2.5.2`, `jspdf-autotable@3.8.4` |
+| Libraries (CDN) | `@supabase/supabase-js@2`, `jspdf@2.5.2`, `jspdf-autotable@3.8.4`, `pdfjs-dist@3.11.174` (preview only, loaded on demand) |
 
 All business rules (prices, blocking, numbering, roles) are enforced **in the database**,
 not only in the app. See [`CLAUDE.md`](CLAUDE.md) for the technical details.
@@ -82,6 +91,7 @@ supabase/
   02_orders.sql                orders and conversion to invoices
   03_date_format.sql           date format setting
   04_order_date_lines.sql      order number and date on each invoice line
+  05_print_templates.sql       invoice print templates with drafts
 ```
 
 ---
