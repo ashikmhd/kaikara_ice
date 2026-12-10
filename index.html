@@ -1030,12 +1030,13 @@ function renderOrders() {
   } else loadPending();
 }
 
+const PENDING_MAX = 1000;
 async function loadPending() {
   const box = $('#oList'); if (!box) return;
   try {
     const { data, error } = await sb.from('orders')
       .select('id,order_no,order_date,customer_id,customer_name,total,created_by')
-      .eq('status', 'pending').order('customer_name').order('order_date').order('id').range(0, 999);
+      .eq('status', 'pending').order('customer_name').order('order_date').order('id').range(0, PENDING_MAX - 1);
     if (error) throw error;
     if (S.tab !== 'orders' || S.ordFilter !== 'pending' || !$('#oList')) return;
     S.pending = data;
@@ -1062,6 +1063,7 @@ function drawPending() {
   }
   const groups = pendingGroups(S.pending);
   box.innerHTML = `
+    ${S.pending.length >= PENDING_MAX ? `<p class="muted small" style="text-align:center">Showing the first ${PENDING_MAX} pending orders. Convert some to see the rest.</p>` : ''}
     <div class="btns" style="margin-bottom:12px"><button class="btn sm" id="oAll">Select all</button><button class="btn sm" id="oNone">Clear</button></div>
     ${groups.map(g => `<div class="list">
       <label class="li gh"><input type="checkbox" data-cust="${g.id}">
